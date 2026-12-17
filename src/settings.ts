@@ -19,7 +19,7 @@
  *    live config edit. The plugin uses it to re-rank live agents, since a
  *    volatile write updates the running config in place instead of remounting
  *    the plugin and re-running `apply`.
- * @module @studyzy/dsh-lazy-tools/settings
+ * @module @nakiripolaris/dsh-lazy-tools/settings
  */
 
 import type { Fiber } from '@deepseek-ai/cordis'

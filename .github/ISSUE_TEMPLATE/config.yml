@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/deepseek-ai/deepseek-harness/issues
     about: Problems with the harness itself (tools failing, model requests, the app) belong there, not here.
   - name: Security report
-    url: https://github.com/studyzy/dsh-lazy-tools/blob/master/SECURITY.md
+    url: https://github.com/Polaris-Leo/dsh-lazy-tools/blob/master/SECURITY.md
     about: Please report vulnerabilities privately, not as a public issue.

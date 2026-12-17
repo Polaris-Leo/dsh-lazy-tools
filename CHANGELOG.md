@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
+### Changed
+
+- **Renamed to `@nakiripolaris/dsh-lazy-tools`.** This fork is now maintained at
+  [Polaris-Leo/dsh-lazy-tools](https://github.com/Polaris-Leo/dsh-lazy-tools)
+  under its own package scope and distributed as a tarball through GitHub
+  Releases. The package name, client module id, Cordis bundle name, repository
+  metadata and documentation all use the new identity; the upstream MIT
+  copyright notice is preserved.
 - Target DeepSeek Harness 0.3.0-rc.3 and its native and PTC root registries.
 - Preserve Chat's tool allowlist and DSH's on-demand MCP loader behavior.
 - Verify PTC visibility and activation through the real `run_code` dispatch path.
@@ -195,7 +205,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `defer_execute_tool`, the `tools/pre-execute` guard, and the
   `Defer(...)` / `NoDefer(...)` / `deferToolLoading` configuration surface.
 
-[Unreleased]: https://github.com/studyzy/dsh-lazy-tools/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/Polaris-Leo/dsh-lazy-tools/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/Polaris-Leo/dsh-lazy-tools/releases/tag/v0.3.0
 [0.1.1]: https://github.com/studyzy/dsh-lazy-tools/releases/tag/v0.1.1
 [0.1.0]: https://github.com/studyzy/dsh-lazy-tools/releases/tag/v0.1.0
 [0.0.1]: https://github.com/studyzy/dsh-lazy-tools/releases/tag/v0.0.1

@@ -2,19 +2,22 @@
 
 ## Supported versions
 
-The plugin is consumed straight from git (a DSH profile links this repository)
-and tracks DeepSeek Harness releases. Only the current `master` is supported.
+The plugin is published to npm as `@nakiripolaris/dsh-lazy-tools` and tracks
+DeepSeek Harness releases. Only the current `master` and the latest published
+release are supported.
 
 | Version | Supported |
 | --- | --- |
-| latest `master` | ✅ |
-| any older commit | ❌ |
+| latest `master`, `0.3.x` | ✅ |
+| any older release or commit | ❌ |
 
 ## Reporting a vulnerability
 
 Please **do not open a public issue** for a security problem.
 
-Report it privately to **studyzy@gmail.com** with:
+Report it privately through
+[GitHub private vulnerability reporting](https://github.com/Polaris-Leo/dsh-lazy-tools/security/advisories/new)
+with:
 
 - what the problem is and how it can be triggered,
 - the affected commit (or version) and your DeepSeek Harness version,

@@ -10,7 +10,7 @@ update the docs when behaviour changes.
 - pnpm 11.7.0 — the exact version is pinned by `packageManager`, so
   [Corepack](https://nodejs.org/api/corepack.html) (`corepack enable`) is the
   easiest way to get it
-- DeepSeek Harness **0.2.0-rc.2** if you want to run the plugin for real; the
+- DeepSeek Harness **0.3.0-rc.3** if you want to run the plugin for real; the
   `peerDependencies` in `package.json` pin the exact host packages it is built
   against
 
@@ -48,7 +48,7 @@ id-targeted override of the `lazy-tools` row:
 
 ```yaml
 - id: lazy-tools
-  name: '@studyzy/dsh-lazy-tools'
+  name: '@nakiripolaris/dsh-lazy-tools'
   config:
     defer: ['Defer(*)']
     noDefer: ['bash']

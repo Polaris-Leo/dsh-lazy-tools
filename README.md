@@ -9,7 +9,7 @@
 
 *减少 token 消耗 · 缩小上下文窗口 · 保持工具可发现*
 
-[![CI](https://github.com/studyzy/dsh-lazy-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/studyzy/dsh-lazy-tools/actions/workflows/ci.yml)
+[![CI](https://github.com/Polaris-Leo/dsh-lazy-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/Polaris-Leo/dsh-lazy-tools/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%5E22.19.0%20%7C%7C%20%3E%3D24.0.0-brightgreen)](package.json)
 
@@ -18,6 +18,11 @@
 </div>
 
 ---
+
+> 本项目是 [studyzy/dsh-lazy-tools](https://github.com/studyzy/dsh-lazy-tools) 的社区分支，
+> 由 Polaris-Leo 维护，自 `0.3.0` 起以 **`@nakiripolaris/dsh-lazy-tools`** 发布，
+> 安装包通过 GitHub Releases 分发。
+> 原始设计与版权归上游作者所有，详见 [LICENSE](LICENSE)。
 
 ## 它是做什么的
 
@@ -76,8 +81,15 @@ Anthropic `tool_reference` 或 OpenAI 的 deferred-tool input items）。
 本分支面向 **DeepSeek Harness 0.3.0-rc.3**。兼容范围固定在 rc.3，其中
 PTC 的搜索目录依赖此版本选择工具注册表的实现。
 
-在本地仓库目录构建后，将其装入 DSH 的 `web` profile。使用其他 profile 时，
-将命令中的 `web` 替换为对应名称。
+从 [GitHub Releases](https://github.com/Polaris-Leo/dsh-lazy-tools/releases/tag/v0.3.0)
+下载 `nakiripolaris-dsh-lazy-tools-0.3.0.tgz`，然后安装到 DSH 的 `web` profile。
+使用其他 profile 时，将命令中的 `web` 替换为对应名称：
+
+```bash
+dsh plugin --profile web add ./nakiripolaris-dsh-lazy-tools-0.3.0.tgz
+```
+
+也可以从本地仓库目录构建后链接安装：
 
 ```bash
 pnpm install --frozen-lockfile
@@ -116,7 +128,7 @@ dsh plugin --profile web add "link:$(pwd)"
 
 ```yaml
 - id: lazy-tools
-  name: '@studyzy/dsh-lazy-tools'
+  name: '@nakiripolaris/dsh-lazy-tools'
   config:
     defer: ['glob', 'web_search', 'Defer(fetch_*)']
     noDefer: ['bash']
@@ -144,7 +156,7 @@ Web / 桌面版还有一块可视化配置页，不用手写 YAML：打开 **设
 
 - **官方插件** 分组里的 **懒加载工具（Lazy tools）** 卡片 —— 与 **子智能体（Subagent）**
   插件的配置入口一致；
-- **已安装** 分组里的 **`@studyzy/dsh-lazy-tools`** 包卡片（点进去后，配置表单就在
+- **已安装** 分组里的 **`@nakiripolaris/dsh-lazy-tools`** 包卡片（点进去后，配置表单就在
   「包含的组件」列表上方）。
 
 两处渲染的是**同一个表单、同一份草稿**：在哪边改都一样，保存也是一次写入。
