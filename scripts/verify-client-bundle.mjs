@@ -14,7 +14,7 @@
  * two halves of the declaration are easy to update independently by accident.
  *
  * Usage: node scripts/verify-client-bundle.mjs
- * @module @studyzy/dsh-lazy-tools/scripts/verify-client-bundle
+ * @module @nakiripolaris/dsh-lazy-tools/scripts/verify-client-bundle
  */
 
 import { existsSync, readFileSync } from 'node:fs'

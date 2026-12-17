@@ -1,5 +1,5 @@
 /**
- * PTC tools:sdk filter helper for @studyzy/dsh-lazy-tools.
+ * PTC tools:sdk filter helper for @nakiripolaris/dsh-lazy-tools.
  *
  * In DeepSeek Harness Programmatic Tool Calling (PTC) mode, the model does not
  * receive native function-calling tool schemas. Instead, `dsh-tools` compiles

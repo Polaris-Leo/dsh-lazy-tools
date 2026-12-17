@@ -9,7 +9,7 @@ the model's context until they are actually needed.
 
 *Reduce token usage · shrink the context window · keep tooling discoverable*
 
-[![CI](https://github.com/studyzy/dsh-lazy-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/studyzy/dsh-lazy-tools/actions/workflows/ci.yml)
+[![CI](https://github.com/Polaris-Leo/dsh-lazy-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/Polaris-Leo/dsh-lazy-tools/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%5E22.19.0%20%7C%7C%20%3E%3D24.0.0-brightgreen)](package.json)
 
@@ -18,6 +18,11 @@ the model's context until they are actually needed.
 </div>
 
 ---
+
+> This project is a community fork of [studyzy/dsh-lazy-tools](https://github.com/studyzy/dsh-lazy-tools),
+> maintained by Polaris-Leo and published as **`@nakiripolaris/dsh-lazy-tools`**
+> since `0.3.0`. The original design and copyright remain with the upstream
+> author; see [LICENSE](LICENSE).
 
 ## What it does
 
@@ -89,8 +94,14 @@ This branch targets **DeepSeek Harness 0.3.0-rc.3**. The compatibility
 range is pinned to rc.3 because the PTC search catalog uses that release's
 registry selection implementation.
 
-From your local checkout, build the plugin and install it into the DSH
-`web` profile. Substitute your profile name if you use a different one.
+Install the npm package into the DSH `web` profile. Substitute your profile
+name if you use a different one:
+
+```bash
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.3.0
+```
+
+Alternatively, build the plugin from your local checkout and link it:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -134,7 +145,7 @@ CodeBuddy-style syntax:
 
 ```yaml
 - id: lazy-tools
-  name: '@studyzy/dsh-lazy-tools'
+  name: '@nakiripolaris/dsh-lazy-tools'
   config:
     defer: ['glob', 'web_search', 'Defer(fetch_*)']
     noDefer: ['bash']
@@ -163,7 +174,7 @@ open **Settings → Plugins** and take **either** route —
 
 - the **Lazy tools** card in the **Official plugins** group, the same placement
   the **Subagent** plugin uses; or
-- the **`@studyzy/dsh-lazy-tools`** package card in the **Installed** group,
+- the **`@nakiripolaris/dsh-lazy-tools`** package card in the **Installed** group,
   where the configuration form sits above the parts list.
 
 Both routes render the **same form over the same draft**: an edit on one is
