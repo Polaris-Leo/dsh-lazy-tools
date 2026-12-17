@@ -48,7 +48,7 @@ This is a **pure exposure-control layer**:
 - It does **not** own or implement any tools.
 - Deferred tools are ordinary registry tools (host composition, agent preset,
   third-party/MCP tools); this plugin only observes their `name` /
-  `description` / `parameters` in the model-facing list for discovery.
+  `description` / `parameters` in the agent’s registry for discovery.
 - It **cannot proxy execution** — `tool_search` / `defer_execute_tool` only
   *activate* a tool, after which the model calls that tool directly.
 
@@ -393,10 +393,9 @@ next turn: model calls todo_write directly (full schema now in the tools list)
 - **Deferred tools are invisible until searched.** The model does not see
   deferred tools' names; it relies on `tool_search`'s retrieval to discover
   them.
-- **Restrictions compose for free.** The plugin only subtracts from the
-  model-facing list and never widens other `restrict` calls (e.g. parent/child
-  policy). A tool denied by another policy never reaches the model-facing list
-  or the search catalog, so a lookup reports it `unavailable`.
+- **Scope restrictions compose.** The agent's registry applies the plugin's
+  restriction alongside restrictions from the host and ancestor scopes. A
+  lookup returns `unavailable` for a tool denied by another restriction.
 - **Tool origin does not matter.** Host composition, agent presets (on the
   Web/Desktop surfaces every model-facing tool is mounted by a preset), MCP
   servers, and tools registered after the agent was created all go through the

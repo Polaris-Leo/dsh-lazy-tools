@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Fiber } from '@deepseek-ai/cordis'
@@ -57,14 +58,28 @@ async function runBinding(
   toolStep = ToolStep.capture(ctx.tools, agent),
 ) {
   runtime.behavior = async (spec) => {
-    const call = spec.bindings?.[0]?.functions[name]
-    if (call === undefined) throw new Error(`Missing binding ${name}`)
-    const result = await call(args)
-    const text = result instanceof PtcInspectableValue ? result.text : JSON.stringify(result)
-    return { output: [{ type: 'text', text }] }
+    const output: Array<{ type: 'text'; text: string }> = []
+    const bindings = spec.bindings?.find(({ global }) => global === 'tools')
+    const tools = new Proxy(bindings?.functions ?? {}, {
+      get(target, member, receiver) {
+        const call = Reflect.get(target, member, receiver)
+        if (call === undefined) throw new Error(`Missing binding ${String(member)}`)
+        return call
+      },
+    })
+    // Evaluate this test's fixed JavaScript fixture against the bindings
+    // supplied by the real run_code dispatcher.
+    await runInNewContext(`(async () => { ${spec.program} })()`, {
+      tools,
+      inspect(value: unknown) {
+        const text = value instanceof PtcInspectableValue ? value.text : JSON.stringify(value)
+        output.push({ type: 'text', text })
+      },
+    })
+    return { output }
   }
   return await executeTool(ctx, agent, RUN_CODE_NAME, {
-    code: `inspect(await tools[${JSON.stringify(name)}]({}))`,
+    code: `inspect(await tools[${JSON.stringify(name)}](${JSON.stringify(args)}))`,
     description: `Call fixture ${name}`,
   }, signal, toolStep)
 }
@@ -221,6 +236,7 @@ describe('PTC mode integration in LazyTools', () => {
     // Subsequent sub-dispatch is permitted
     const success = await runBinding(ctx, runtime, agent, 'deferred_op', { input: 'hello' })
     expect(success.isError).toBe(false)
+    expect(success.content).toEqual([{ type: 'text', text: 'ran:deferred_op:{"input":"hello"}' }])
   })
 
   it('re-ranks correctly when new tools are added dynamically to the registry in PTC mode', async () => {
