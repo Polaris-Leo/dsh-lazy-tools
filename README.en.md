@@ -21,8 +21,9 @@ the model's context until they are actually needed.
 
 > This project is a community fork of [studyzy/dsh-lazy-tools](https://github.com/studyzy/dsh-lazy-tools),
 > maintained by Polaris-Leo and published as **`@nakiripolaris/dsh-lazy-tools`**
-> since `0.3.0`. The original design and copyright remain with the upstream
-> author; see [LICENSE](LICENSE).
+> since `0.3.0`, with release archives distributed through GitHub Releases. The
+> original design and copyright remain with the upstream author; see
+> [LICENSE](LICENSE).
 
 ## What it does
 
@@ -94,11 +95,13 @@ This branch targets **DeepSeek Harness 0.3.0-rc.3**. The compatibility
 range is pinned to rc.3 because the PTC search catalog uses that release's
 registry selection implementation.
 
-Install the npm package into the DSH `web` profile. Substitute your profile
-name if you use a different one:
+Download `nakiripolaris-dsh-lazy-tools-0.3.0.tgz` from
+[GitHub Releases](https://github.com/Polaris-Leo/dsh-lazy-tools/releases/tag/v0.3.0)
+and install it into the DSH `web` profile. Substitute your profile name if you
+use a different one:
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.3.0
+dsh plugin --profile web add ./nakiripolaris-dsh-lazy-tools-0.3.0.tgz
 ```
 
 Alternatively, build the plugin from your local checkout and link it:

@@ -20,7 +20,8 @@
 ---
 
 > 本项目是 [studyzy/dsh-lazy-tools](https://github.com/studyzy/dsh-lazy-tools) 的社区分支，
-> 由 Polaris-Leo 维护，自 `0.3.0` 起以 **`@nakiripolaris/dsh-lazy-tools`** 发布。
+> 由 Polaris-Leo 维护，自 `0.3.0` 起以 **`@nakiripolaris/dsh-lazy-tools`** 发布，
+> 安装包通过 GitHub Releases 分发。
 > 原始设计与版权归上游作者所有，详见 [LICENSE](LICENSE)。
 
 ## 它是做什么的
@@ -80,11 +81,12 @@ Anthropic `tool_reference` 或 OpenAI 的 deferred-tool input items）。
 本分支面向 **DeepSeek Harness 0.3.0-rc.3**。兼容范围固定在 rc.3，其中
 PTC 的搜索目录依赖此版本选择工具注册表的实现。
 
-从 npm 安装到 DSH 的 `web` profile。使用其他 profile 时，将命令中的 `web`
-替换为对应名称：
+从 [GitHub Releases](https://github.com/Polaris-Leo/dsh-lazy-tools/releases/tag/v0.3.0)
+下载 `nakiripolaris-dsh-lazy-tools-0.3.0.tgz`，然后安装到 DSH 的 `web` profile。
+使用其他 profile 时，将命令中的 `web` 替换为对应名称：
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.3.0
+dsh plugin --profile web add ./nakiripolaris-dsh-lazy-tools-0.3.0.tgz
 ```
 
 也可以从本地仓库目录构建后链接安装：
