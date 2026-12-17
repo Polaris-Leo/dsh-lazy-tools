@@ -4,9 +4,11 @@ import type { Fiber } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { LlmAdapter, createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
 import { SessionId, type JsonValue } from '@deepseek-ai/dsh-session'
 import { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { defineContentToolFixture, executeTool } from './fixture-tools.ts'
 import * as LazyTools from '../src/index.ts'
 import { DEFER_EXECUTE_TOOL_NAME, TOOL_SEARCH_NAME, type Config } from '../src/index.ts'
@@ -46,7 +48,7 @@ async function execute(
   name: string,
   args: JsonValue,
 ): Promise<ToolExecutionResult> {
-  return await executeTool(ctx, agent, name, args, undefined, signal)
+  return await executeTool(ctx, agent, name, args, signal)
 }
 
 /** Tool names the model would actually be offered on the next request. */
@@ -137,6 +139,79 @@ describe('deferred tool loading', () => {
     await handle.dispose()
   })
 
+  it('preserves the Chat root allowlist when discovery is excluded', async () => {
+    const { ctx } = await harness({ defer: ['Defer(*)'] })
+    ctx.tools.register(fixture('web_fetch', 'Fetch a page'))
+    ctx.tools.register(fixture('workspace_tool', 'Project-only tool'))
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('chat'),
+      agentOptions: { provider: 'mock', model: 'mock' },
+      setup(agentCtx) {
+        const root = new NativeToolRegistry()
+        agentCtx.tools.setRoot({
+          register: root.register.bind(root),
+          include: root.include.bind(root),
+          get: (name, scope) => name === 'web_fetch' ? root.get(name, scope) : undefined,
+          getAll: (scope) => root.getAll(scope).filter(({ name }) => name === 'web_fetch'),
+        })
+      },
+    })
+
+    const agent = handle.agent
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent, toolStep: ToolStep.capture(ctx.tools, agent) })
+    expect(assembly.tools.map(({ name }) => name)).toEqual(['web_fetch'])
+    expect((await execute(ctx, agent, 'web_fetch', {})).isError).toBe(false)
+    await handle.dispose()
+  })
+
+  it('keeps the MCP loader and the tool it registers in the agent scope callable', async () => {
+    const { ctx } = await harness({ defer: ['Defer(*)'] })
+    const loader = 'mcp__example__load_tools'
+    ctx.tools.register({
+      ...fixture(loader, 'Load tools from the MCP server'),
+      guidance: { section: 'mcp:example:tools', order: 'MCP_SERVERS', text: 'MCP tool catalog' },
+    })
+    const agent = await createAgent(ctx, 'mcp-load')
+    const loaded = 'mcp__example__lookup'
+    expect(await offered(ctx, agent)).toContain(loader)
+    agent.ctx.tools.register(fixture(loaded, 'Loaded on demand'))
+    expect(await offered(ctx, agent)).toContain(loaded)
+    expect((await execute(ctx, agent, loaded, {})).isError).toBe(false)
+    ctx.tools.register(fixture('inherited_tool', 'Deferred host tool'))
+    const nextStep = ToolStep.capture(ctx.tools, agent)
+    const names = nextStep.declarations.map(({ name }) => name)
+    expect(names).toContain(loaded)
+    expect(names).not.toContain('inherited_tool')
+    const status = await execute(ctx, agent, TOOL_SEARCH_NAME, { tool_names: [loaded] })
+    expect(status.isError ? undefined : status.value).toMatchObject({
+      matches: [{ name: loaded, status: 'already_loaded' }],
+    })
+  })
+
+  it('keeps tools registered directly in the selected root callable', async () => {
+    const { ctx } = await harness({ defer: ['Defer(*)'] })
+    ctx.tools.register(fixture('inherited_tool', 'Deferred host tool'))
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('custom-root'),
+      agentOptions: { provider: 'mock', model: 'mock' },
+      setup(agentCtx) {
+        const root = new NativeToolRegistry()
+        root.register(fixture('root_tool', 'Registered directly in the root'))
+        agentCtx.tools.setRoot(root)
+      },
+    })
+    try {
+      const { agent } = handle
+      const toolStep = ToolStep.capture(ctx.tools, agent)
+      const assembly = await ctx.systemPrompt.assemble({ scope: agent, toolStep })
+      expect(assembly.tools.map(({ name }) => name)).toContain('root_tool')
+      expect(assembly.tools.map(({ name }) => name)).not.toContain('inherited_tool')
+      expect((await execute(ctx, agent, 'root_tool', {})).isError).toBe(false)
+    } finally {
+      await handle.dispose()
+    }
+  })
+
   it('reports unavailable for a name that does not exist', async () => {
     const { ctx } = await harness({ defer: ['Defer(*)'] })
     ctx.tools.register(fixture('read_file', 'Read a local file'))
@@ -158,7 +233,7 @@ describe('deferred tool loading', () => {
 
     await mountPresetScope(ctx, agent, ['read', 'bash', 'glob'])
 
-    expect(ctx.tools.schemas().map(schema => schema.name)).toEqual(['global_echo'])
+    expect(ctx.tools.getAll().map(schema => schema.name)).toEqual(['global_echo'])
     expect(await offered(ctx, agent)).toEqual([TOOL_SEARCH_NAME, DEFER_EXECUTE_TOOL_NAME].sort())
 
     const found = await execute(ctx, agent, TOOL_SEARCH_NAME, { tool_names: ['glob'] })
@@ -360,40 +435,103 @@ describe('deferred tool loading', () => {
     expect(assembly.tools.map(t => t.name)).toContain('beta')
   })
 
-  it('repairs a mask rejected while the agent context was inactive', async () => {
+  it('retries an initially unreadable catalog before the first step captures tools', async () => {
     const { ctx } = await harness({ defer: ['glob'] })
-    ctx.tools.register(fixture('read_file', 'Read a local file'))
     ctx.tools.register(fixture('glob', 'Find files by pattern'))
-
-    // The DSH rejection this plugin hits when `restrict()` runs while the
-    // agent's own context is not active (profile reload, preset churn).
-    const service = ctx.tools as unknown as {
-      restrict(filter: { deny: string[] }): () => void
-    }
-    // Unbound: `restrict` reads the scope of the context it is CALLED ON, so the
-    // patched stand-in has to forward the caller's `this`, not the root service.
-    const original = service.restrict
-    let inactive = true
-    let attempts = 0
-    service.restrict = function (this: unknown, filter: { deny: string[] }) {
-      attempts += 1
-      if (inactive) throw new Error('cannot create effect on inactive context')
-      return original.call(this, filter)
+    const original = ctx.tools.getAll
+    let readable = false
+    ctx.tools.getAll = function (scope) {
+      if (scope !== undefined && !readable) throw new Error('catalog temporarily unavailable')
+      return original.call(this, scope)
     }
     try {
-      const agent = await createAgent(ctx, 'inactive-mask')
-      // Nothing was masked, so the deferred tool is still offered.
-      expect(await offered(ctx, agent)).toContain('glob')
+      const agent = await createAgent(ctx, 'unreadable-catalog')
+      expect(() => ToolStep.capture(ctx.tools, agent)).toThrow('catalog temporarily unavailable')
 
-      // Assembly runs inside the agent's turn: it repairs the mask, and the
-      // request after it is withheld again.
-      inactive = false
-      const before = attempts
-      await offered(ctx, agent)
-      expect(attempts).toBeGreaterThan(before)
-      expect(await offered(ctx, agent)).not.toContain('glob')
+      readable = true
+      const requests: GenerateOptions[] = []
+      ctx.llm.registerAdapter(['mock'], new class extends LlmAdapter {
+        async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+          requests.push(options)
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        }
+      }())
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+      expect(requests).toHaveLength(1)
+      expect(requests[0].tools?.map(({ name }) => name).sort()).toEqual(
+        [TOOL_SEARCH_NAME, DEFER_EXECUTE_TOOL_NAME].sort(),
+      )
+      const search = await execute(ctx, agent, TOOL_SEARCH_NAME, { tool_names: ['glob'] })
+      expect(search.isError ? undefined : search.value).toMatchObject({
+        matches: [{ name: 'glob', status: 'loaded' }],
+      })
     } finally {
-      service.restrict = original
+      ctx.tools.getAll = original
+    }
+  })
+
+  it('keeps the existing mask when a registry read fails during refresh', async () => {
+    const { ctx } = await harness({ defer: ['Defer(*)'] })
+    ctx.tools.register(fixture('old_deferred', 'Deferred before the refresh'))
+    const agent = await createAgent(ctx, 'refresh-read-failure')
+    const original = ctx.tools.getAll
+    let failOnce = true
+    ctx.tools.getAll = function (scope) {
+      if (scope === agent && failOnce) {
+        failOnce = false
+        throw new Error('catalog temporarily unavailable')
+      }
+      return original.call(this, scope)
+    }
+    try {
+      ctx.tools.register(fixture('new_deferred', 'Deferred after the refresh'))
+      expect(failOnce).toBe(false)
+      expect(ctx.tools.get('old_deferred', agent)).toBeUndefined()
+
+      const toolStep = ToolStep.capture(ctx.tools, agent)
+      const assembly = await ctx.systemPrompt.assemble({ scope: agent, toolStep })
+      expect(assembly.tools.map(({ name }) => name)).toEqual(
+        expect.arrayContaining([TOOL_SEARCH_NAME, DEFER_EXECUTE_TOOL_NAME]),
+      )
+      expect(assembly.tools.map(({ name }) => name)).not.toContain('old_deferred')
+      expect(assembly.tools.map(({ name }) => name)).not.toContain('new_deferred')
+    } finally {
+      ctx.tools.getAll = original
+    }
+  })
+
+  it('keeps the old mask when replacement is rejected, then repairs before capture', async () => {
+    const { ctx } = await harness({ defer: ['Defer(*)'] })
+    ctx.tools.register(fixture('old_deferred', 'Deferred before the refresh'))
+    const agent = await createAgent(ctx, 'refresh-mask-failure')
+    const { layers } = ctx.tools as unknown as {
+      layers: { effect(...args: [Context, unknown, { label?: string }]): () => void }
+    }
+    const original = layers.effect
+    let inactive = true
+    let rejected = 0
+    layers.effect = function (...args) {
+      if (inactive && args[2].label === 'lazy-tools: deferred tool restriction') {
+        rejected += 1
+        throw new Error('cannot create effect on inactive context')
+      }
+      return original.call(this, ...args)
+    }
+    try {
+      ctx.tools.register(fixture('new_deferred', 'Deferred after the refresh'))
+      expect(rejected).toBe(1)
+      expect(ctx.tools.get('old_deferred', agent)).toBeUndefined()
+      expect(() => ToolStep.capture(ctx.tools, agent)).toThrow('inactive context')
+
+      inactive = false
+      const toolStep = ToolStep.capture(ctx.tools, agent)
+      const assembly = await ctx.systemPrompt.assemble({ scope: agent, toolStep })
+      expect(assembly.tools.map(({ name }) => name).sort()).toEqual(
+        [TOOL_SEARCH_NAME, DEFER_EXECUTE_TOOL_NAME].sort(),
+      )
+    } finally {
+      layers.effect = original
     }
   })
 })

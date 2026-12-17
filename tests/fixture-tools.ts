@@ -1,24 +1,13 @@
 /**
- * Shared test fixtures and DSH 0.2.2-rc.1 compatibility helpers.
+ * Shared test fixtures and DSH tool execution helpers.
  */
 
 import { defineTool, type ToolDefinition, type ToolExecutionResult, type ToolBatchResult } from '@deepseek-ai/dsh-tools'
+import type { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { ToolCallId, type JsonValue, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { Context } from '@deepseek-ai/cordis'
+import { PtcRuntime, type PtcRunRequest, type PtcRunSpec, type PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createRequire } from 'node:module'
-
-const req = createRequire(import.meta.url)
-let ptcPlugin: any
-try {
-  const testkitPath = req.resolve('@deepseek-ai/dsh-agent-loop-testkit')
-  const testkitReq = createRequire(testkitPath)
-  ptcPlugin = testkitReq('@deepseek-ai/dsh-tool-executor-ptc')
-} catch {
-  // Ignore if unavailable
-}
-
-export { ptcPlugin }
 
 export interface ContentToolFixtureOptions {
   name: string
@@ -28,8 +17,7 @@ export interface ContentToolFixtureOptions {
 }
 
 /**
- * Production-grade ToolDefinition using DSH 0.2.2-rc.1's `defineTool`.
- * Drop-in replacement for the deprecated defineContentToolFixture.
+ * A real DSH tool definition backed by a test handler.
  */
 export function defineContentToolFixture(options: ContentToolFixtureOptions): ToolDefinition {
   return defineTool({
@@ -53,67 +41,29 @@ export function defineContentToolFixture(options: ContentToolFixtureOptions): To
   })
 }
 
-/**
- * Attach `presentAs('ptc')` support to agent.ctx.tools for tests written against earlier DSH APIs.
- */
-export function attachPresentAs(agent: Agent): void {
-  ;(agent.ctx.tools as any).presentAs = (mode: string) => {
-    if (mode === 'ptc' && ptcPlugin?.PtcExecutor) {
-      agent.ctx.tools.setExecutor(new ptcPlugin.PtcExecutor(agent.ctx))
-    }
-  }
-}
-
 let callOrdinal = 0
 
-/**
- * Execute a single tool call via DSH 0.2.2-rc.1 tools.execute batch pipeline,
- * supporting PTC nested sub-calls when parent token is provided.
- */
+/** Execute a single tool call through the selected DSH registry. */
 export async function executeTool(
   ctx: Context,
   agent: Agent,
   name: string,
   args: JsonValue = {},
-  parent?: any,
   signal: AbortSignal = new AbortController().signal,
+  toolStep?: ToolStep,
 ): Promise<ToolExecutionResult> {
   callOrdinal += 1
-  const callId = ToolCallId(`lazy-tools-fixture-${callOrdinal}-${name}`)
-
-  if (parent !== undefined) {
-    const executor = (ctx.tools as any).selectExecutor?.(agent)
-    if (executor?.pipeline) {
-      const prep = await executor.pipeline.prepare({
-        callId,
-        name,
-        arguments: args,
-        agent,
-        parent,
-        signal,
-      })
-      if (prep.kind === 'dispatch') {
-        const disp = await executor.pipeline.dispatch(prep.exec)
-        return await executor.pipeline.complete(prep.exec, disp)
-      } else {
-        return await executor.pipeline.complete(prep.exec, prep)
-      }
-    }
-  }
-
-  const batchResult = await ctx.tools.execute({
-    calls: [
-      {
-        id: callId,
-        name,
-        arguments: args,
-      },
-    ],
+  const batch = await ctx.tools.execute({
+    calls: [{
+      id: ToolCallId(`lazy-tools-fixture-${callOrdinal}-${name}`),
+      name,
+      arguments: args,
+    }],
     agent,
     signal,
+    toolStep,
   })
-
-  return batchResult.results[0].result
+  return batch.results[0].result
 }
 
 /**
@@ -135,4 +85,19 @@ export async function executeBatch(
     agent,
     signal,
   })
+}
+
+/** Minimal runtime for exercising the real PTC registry without executing code. */
+export class TestPtcRuntime extends PtcRuntime {
+  readonly language = 'typescript'
+  readonly isolation = 'test'
+  behavior: (request: PtcRunSpec) => Promise<PtcRunResult> = async () => ({ output: [] })
+
+  resolve(request: PtcRunRequest): PtcRunSpec {
+    return { ...request, cwd: request.cwd ?? process.cwd(), timeoutMs: request.timeoutMs ?? 60_000 }
+  }
+
+  run(spec: PtcRunSpec): Promise<PtcRunResult> {
+    return this.behavior(spec)
+  }
 }

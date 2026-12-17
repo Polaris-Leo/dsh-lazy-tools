@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Target DeepSeek Harness 0.3.0-rc.3 and its native and PTC root registries.
+- Preserve Chat's tool allowlist and DSH's on-demand MCP loader behavior.
+- Verify PTC visibility and activation through the real `run_code` dispatch path.
+
 ## [0.1.1] - 2026-11-18
 
 ### Changed

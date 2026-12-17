@@ -7,8 +7,8 @@
  * `defer_execute_tool`. A `tools/pre-execute` listener blocks direct calls to
  * not-yet-loaded deferred tools with a pointer back to the search tools.
  *
- * Hiding happens at DSH 0.2.2's per-scope restriction layer: every agent gets
- * its own `agent.ctx.tools.restrict({ deny })` mask over the inherited tool
+ * Hiding uses DSH's per-scope restriction layer: every agent gets
+ * its own registry restriction over the inherited tool
  * set. That one view feeds the model-facing declarations, the PTC `tools:sdk`
  * prompt section, and dispatch, so a masked tool is invisible everywhere at
  * once. Restrictions mask INHERITED tools, which is exactly where an agent
@@ -63,9 +63,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
+import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { applyDefaultPreset, isGuardTool, resolveDeferConfig, type LazyToolsConfig } from './config.ts'
 import { buildTools, type LoadStatus, type ToolsAccess } from './tools.ts'
+import { beforeToolCapture, installMask, readCatalog, type DeferMask } from './registry-rc3.ts'
 import { autoTune, describeOutcome, resolveAutoTuneOptions } from './autotune.ts'
 import { applyProjectOverride, readProjectOverride, readStoreSync } from './project-config.ts'
 import { DEFAULT_MIN_SAMPLES, DEFAULT_TOP_N, DEFAULT_WINDOW_DAYS } from './history.ts'
@@ -182,12 +184,9 @@ interface AgentState {
   readonly activated: Set<string>
   removePreExecute: (() => void) | undefined
   removeTools: (() => void)[]
-  /** This agent's own mask over inherited tools, while one is in force. */
-  removeRestriction: (() => void) | undefined
-  /** Deny list the live mask was built from; empty when no mask is in force. */
-  restrictionSignature: string
-  /** Whether the last mask failure was already logged, so a retry stays quiet. */
-  maskWarned: boolean
+  mask: DeferMask | undefined
+  /** The last catalog refresh failed and must be retried before a model step. */
+  refreshPending: boolean
 }
 
 /**
@@ -318,124 +317,49 @@ export function apply(ctx: Context, config: LiveConfig): void {
     if (cwd !== undefined) tuneProject(cwd)
   }
 
-  /**
-   * Re-rank one agent against a freshly read registry view. The catalog
-   * becomes exactly what the unrestricted registry offers this scope —
-   * whatever plane registered it — and the defer patterns in force for THIS
-   * agent's project are re-applied over its names with the guards and this
-   * agent's prior activations excluded.
-   */
-  function rank(state: AgentState, schemas: readonly ToolSchema[]): void {
-    state.catalog = [...schemas]
-    const { deferNames } = resolveDeferConfig(
-      state.catalog.map((schema) => schema.name),
-      configFor(state.agent),
-    )
-    state.deferredNames = new Set([...deferNames].filter((name) => !state.activated.has(name)))
-  }
+  /** Install the replacement before disposing the last effective mask. */
+  function replaceMask(state: AgentState, deferred: Set<string>): void {
+    if (deferred.size === state.deferredNames.size
+      && [...deferred].every((name) => state.deferredNames.has(name))) return
 
-  /** Names a mask would hide: the deferred set minus the guard transports. */
-  function denyNames(state: AgentState): string[] {
-    return [...state.deferredNames].filter((name) => !isGuardTool(name))
-  }
-
-  /** Stable signature of a deny list, so a no-op refresh does not re-mask. */
-  function signatureOf(deny: readonly string[]): string {
-    return [...deny].sort().join('\n')
-  }
-
-  /**
-   * Names a rejected `tools.restrict()` call reported as unknown. The error
-   * lists only the offenders before its "known global tools" tail.
-   */
-  function unknownRestrictionNames(error: unknown): Set<string> {
-    const names = new Set<string>()
-    if (!(error instanceof Error)) return names
-    const match = /unknown global tool(?:s)? ((?:"[^"]+"[,\s]*)+)/.exec(error.message)
-    if (match === null) return names
-    for (const quoted of match[1].matchAll(/"([^"]+)"/g)) names.add(quoted[1])
-    return names
-  }
-
-  /** Lift this agent's mask and forget the signature it stood for. */
-  function liftRestriction(state: AgentState): void {
-    state.removeRestriction?.()
-    state.removeRestriction = undefined
-    state.restrictionSignature = ''
-  }
-
-  /**
-   * Re-apply this agent's mask over inherited tools.
-   *
-   * A mask is the deferred set minus the guards: the guard pair lives in this
-   * agent's OWN scope and is exempt by construction, and the reserved
-   * `run_code` transport may not be named at all. Restrictions cannot be
-   * edited in place, only lifted and re-added, and every registry mutation
-   * fires `tools/change` — so the mask is replaced only when the deny set
-   * actually moved, and the whole swap runs muted.
-   *
-   * Fail-open: a rejected mask (for example a name that is not inherited) is
-   * logged and the call guard still withholds the deferred set.
-   */
-  function applyRestriction(state: AgentState): void {
-    const deny = denyNames(state)
-    const signature = signatureOf(deny)
-    if (signature === state.restrictionSignature) return
     muting += 1
     try {
-      liftRestriction(state)
-      if (deny.length === 0) return
-      let remaining = deny
-      for (;;) {
-        try {
-          state.removeRestriction = state.agent.ctx.tools.restrict({ deny: remaining })
-          state.restrictionSignature = signature
-          state.maskWarned = false
-          return
-        } catch (error: unknown) {
-          // A tool registered in this agent's own scope is exempt from
-          // restrictions and cannot be named; drop exactly those and mask the rest.
-          const unknown = unknownRestrictionNames(error)
-          const next = remaining.filter((name) => !unknown.has(name))
-          if (next.length === 0 || next.length === remaining.length) {
-            // Logged once: the mask is retried on every assembly, and an agent
-            // whose context never went active would otherwise warn per step.
-            if (!state.maskWarned) {
-              state.maskWarned = true
-              ctx.logger.warn(`lazy-tools: could not mask deferred tools (${errorMessage(error)}); the call guard still withholds them`)
-            }
-            return
+      const previous = state.mask
+      const replacement = deferred.size === 0 ? undefined : installMask(state.agent, deferred)
+      state.mask = replacement
+      state.deferredNames = deferred
+      previous?.dispose()
+    } finally {
+      muting -= 1
+    }
+  }
+
+  /** Read and rank a complete catalog before committing the new tool surface. */
+  function refresh(state: AgentState): void {
+    state.refreshPending = true
+    muting += 1
+    try {
+      const read = () => readCatalog(ctx.tools, state.agent)
+      const { definitions, inherited } = state.mask === undefined ? read() : state.mask.without(read)
+      const catalog = definitions.map((definition) => projectToolSchema(definition, false))
+      const deferred = new Set<string>()
+      // Chat and other allowlisted roots can exclude discovery on purpose.
+      if (catalog.some(({ name }) => name === TOOL_SEARCH_NAME)) {
+        const { deferNames } = resolveDeferConfig(catalog.map(({ name }) => name), configFor(state.agent))
+        for (const { name, guidance } of definitions) {
+          // MCP loader names may be hashed. Their guidance section identifies them.
+          const isMcpLoader = /^mcp:.+:tools$/.test(guidance?.section ?? '')
+          if (deferNames.has(name) && !state.activated.has(name) && inherited.has(name) && !isMcpLoader) {
+            deferred.add(name)
           }
-          remaining = next
         }
       }
+      replaceMask(state, deferred)
+      state.catalog = catalog
+      state.refreshPending = false
     } finally {
       muting -= 1
     }
-  }
-
-  /**
-   * Read this scope's registry view with the plugin's own mask lifted.
-   *
-   * `schemas()` applies restrictions, so reading it while masked would shrink
-   * the catalog to the already-visible set and silently drop every deferred
-   * name from `tool_search`. The mask is lifted only for this read.
-   */
-  function schemasUnrestricted(state: AgentState): ToolSchema[] {
-    if (state.removeRestriction === undefined) return ctx.tools.schemas(state.agent)
-    muting += 1
-    try {
-      liftRestriction(state)
-      return ctx.tools.schemas(state.agent)
-    } finally {
-      muting -= 1
-    }
-  }
-
-  /** Re-rank one agent from its unrestricted view and refresh its mask. */
-  function refresh(state: AgentState): void {
-    rank(state, schemasUnrestricted(state))
-    applyRestriction(state)
   }
 
   /** Build the per-agent {@link ToolsAccess} the two tools consume. */
@@ -446,14 +370,15 @@ export function apply(ctx: Context, config: LiveConfig): void {
       activate(names) {
         const statuses = new Map<string, LoadStatus>()
         const known = new Set(state.catalog.map((schema) => schema.name))
+        const deferred = new Set(state.deferredNames)
+        const activated: string[] = []
         for (const name of names) {
           if (!known.has(name)) {
             statuses.set(name, 'unavailable')
             continue
           }
-          if (state.deferredNames.has(name)) {
-            state.activated.add(name)
-            state.deferredNames.delete(name)
+          if (deferred.delete(name)) {
+            activated.push(name)
             statuses.set(name, 'loaded')
             continue
           }
@@ -461,7 +386,8 @@ export function apply(ctx: Context, config: LiveConfig): void {
         }
         // Dropping names from the deferred set is a mask edit, not a re-rank:
         // the catalog and the patterns are unchanged.
-        applyRestriction(state)
+        replaceMask(state, deferred)
+        for (const name of activated) state.activated.add(name)
         return statuses
       },
     }
@@ -477,19 +403,21 @@ export function apply(ctx: Context, config: LiveConfig): void {
       activated: new Set(),
       removePreExecute: undefined,
       removeTools: [],
-      removeRestriction: undefined,
-      restrictionSignature: '',
-      maskWarned: false,
+      mask: undefined,
+      refreshPending: true,
     }
     states.set(agent, state)
     try {
       const access = buildAccess(state)
       const tools = buildTools(access)
-      state.removeTools = [
-        agent.ctx.tools.register(tools.toolSearch),
-        agent.ctx.tools.register(tools.deferExecuteTool),
-      ]
-      refresh(state)
+      state.removeTools.push(agent.ctx.tools.register(tools.toolSearch))
+      state.removeTools.push(agent.ctx.tools.register(tools.deferExecuteTool))
+      try {
+        refresh(state)
+      } catch (error: unknown) {
+        // The preset may still be mounting the agent's root registry.
+        ctx.logger.warn(`lazy-tools: could not read the initial tool catalog (${errorMessage(error)})`)
+      }
       // Block direct calls to not-yet-loaded deferred tools with a hint.
       state.removePreExecute = agent.ctx.on('tools/pre-execute', (exec, next) => {
         const toolName = exec.name
@@ -506,6 +434,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
       states.delete(agent)
       for (const remove of state.removeTools) remove()
       state.removePreExecute?.()
+      state.mask?.dispose()
       throw error
     }
   }
@@ -517,33 +446,17 @@ export function apply(ctx: Context, config: LiveConfig): void {
     states.delete(agent)
     for (const remove of state.removeTools) remove()
     state.removePreExecute?.()
-    liftRestriction(state)
+    state.mask?.dispose()
   }
 
-  // DSH 0.2.2 assembles the presentation without the tool declarations: the
-  // model-facing list and the PTC `tools:sdk` section both come from the
-  // restricted registry view this plugin masks per agent, so there is nothing
-  // to filter here. Assembly is instead the repair point for the mask. It runs
-  // inside the agent's own turn, where that agent's context is guaranteed live,
-  // while a background refresh (profile reload, preset churn, shutdown) can find
-  // it inactive and have `restrict()` rejected with INACTIVE_EFFECT. Repairing
-  // here keeps such a rejection from outliving the step that hit it.
-  ctx.on('system-prompt/assemble', (_presentation, context, next) => {
-    const scope = context.scope
-    const state = scope === undefined ? undefined : states.get(scope as Agent)
-    // Cheap gate first: a healthy agent pays one signature comparison per step.
-    // Only a mask that is missing or stale is repaired, because `refresh` has to
-    // lift the live mask to re-read the catalog, and doing that every step would
-    // swap the restriction on every request.
-    if (state !== undefined && signatureOf(denyNames(state)) !== state.restrictionSignature) {
-      try {
-        refresh(state)
-      } catch (error: unknown) {
-        ctx.logger.warn(`lazy-tools: could not repair the defer mask before assembly (${errorMessage(error)})`)
-      }
-    }
-    return next()
-  })
+  ctx.effect(() => beforeToolCapture((agent) => {
+    const state = states.get(agent)
+    // A failed retry stops capture. The loop must not send a tool surface
+    // that we could not reconcile with the registry.
+    if (!state?.refreshPending) return
+    if (muting > 0) throw new Error('lazy-tools: cannot capture tools while a registry update is in progress')
+    refresh(state)
+  }), 'lazy-tools: refresh before tool capture')
   ctx.on('agent/created', ({ agent }) => {
     install(agent)
     tuneForAgent(agent)

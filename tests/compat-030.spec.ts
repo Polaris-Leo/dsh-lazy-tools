@@ -1,7 +1,7 @@
 /**
- * DSH 0.2.2-rc.1 Compatibility and Integration Specification.
+ * DSH 0.3.0-rc.3 Compatibility and Integration Specification.
  *
- * Verifies real @deepseek-ai/dsh-tools (0.2.2-rc.1) interfaces:
+ * Verifies real @deepseek-ai/dsh-tools (0.3.0-rc.3) interfaces:
  * - Real `defineTool` registration without mock fixtures
  * - Batch `tools.execute` pipeline invocation
  * - Global deferred tools hidden from agent schemas and system prompt assemblies
@@ -35,7 +35,7 @@ afterEach(async () => {
 })
 
 /**
- * Define a production-grade ToolDefinition using DSH 0.2.2-rc.1's real `defineTool`.
+ * Define a production-grade ToolDefinition using DSH 0.3.0-rc.3's real `defineTool`.
  */
 function createRealTool(name: string, description: string, echoText = `ran:${name}`): ToolDefinition {
   return defineTool({
@@ -73,7 +73,7 @@ async function createAgent(ctx: Context, id: string): Promise<Agent> {
 }
 
 /**
- * Execute tool calls using real DSH 0.2.2-rc.1 batch `tools.execute` pipeline.
+ * Execute tool calls using real DSH 0.3.0-rc.3 batch `tools.execute` pipeline.
  */
 async function executeBatch(
   ctx: Context,
@@ -83,7 +83,7 @@ async function executeBatch(
   callOrdinal += 1
   return await ctx.tools.execute({
     calls: calls.map((c, idx) => ({
-      id: ToolCallId(`compat-022-${callOrdinal}-${idx}`),
+      id: ToolCallId(`compat-030-${callOrdinal}-${idx}`),
       name: c.name,
       arguments: c.args ?? {},
     })),
@@ -98,7 +98,7 @@ async function offered(ctx: Context, agent: Agent): Promise<string[]> {
   return assembly.tools.map((schema) => schema.name).sort()
 }
 
-describe('DSH 0.2.2-rc.1 real interface integration and agent isolation', () => {
+describe('DSH 0.3.0-rc.3 real interface integration and agent isolation', () => {
   it('hides global tools from agent schemas and offered list by default, blocking direct calls with hint', async () => {
     const { ctx } = await harness()
     const globalTool = createRealTool('database_query', 'Query database contents')
@@ -112,7 +112,7 @@ describe('DSH 0.2.2-rc.1 real interface integration and agent isolation', () => 
     expect(offeredTools).toContain(DEFER_EXECUTE_TOOL_NAME)
     expect(offeredTools).not.toContain('database_query')
 
-    const schemaNames = ctx.tools.schemas(agent).map((s) => s.name)
+    const schemaNames = ctx.tools.getAll(agent).map(({ name }) => name)
     expect(schemaNames).not.toContain('database_query')
 
     // Direct execution is intercepted by pre-execute guard and denied with hint
@@ -223,7 +223,7 @@ describe('DSH 0.2.2-rc.1 real interface integration and agent isolation', () => 
 
     // Agent Alpha now sees secure_vault and can execute it
     expect(await offered(ctx, agentAlpha)).toContain('secure_vault')
-    expect(ctx.tools.schemas(agentAlpha).map((s) => s.name)).toContain('secure_vault')
+    expect(ctx.tools.getAll(agentAlpha).map(({ name }) => name)).toContain('secure_vault')
 
     const alphaExec = await executeBatch(ctx, agentAlpha, [
       { name: 'secure_vault', args: { input: 'token-alpha' } },
@@ -234,7 +234,7 @@ describe('DSH 0.2.2-rc.1 real interface integration and agent isolation', () => 
     // Agent Beta must remain untouched and isolated:
     // secure_vault MUST NOT be in offered or schemas for Agent Beta
     expect(await offered(ctx, agentBeta)).not.toContain('secure_vault')
-    expect(ctx.tools.schemas(agentBeta).map((s) => s.name)).not.toContain('secure_vault')
+    expect(ctx.tools.getAll(agentBeta).map(({ name }) => name)).not.toContain('secure_vault')
 
     // Agent Beta direct call must still be blocked by pre-execute guard
     const betaBlocked = await executeBatch(ctx, agentBeta, [
