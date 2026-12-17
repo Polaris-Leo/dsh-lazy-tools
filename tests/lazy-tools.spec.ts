@@ -7,6 +7,7 @@ import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-test
 import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
 import { SessionId, type JsonValue } from '@deepseek-ai/dsh-session'
 import { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { defineContentToolFixture, executeTool } from './fixture-tools.ts'
 import * as LazyTools from '../src/index.ts'
 import { DEFER_EXECUTE_TOOL_NAME, TOOL_SEARCH_NAME, type Config } from '../src/index.ts'
@@ -46,7 +47,7 @@ async function execute(
   name: string,
   args: JsonValue,
 ): Promise<ToolExecutionResult> {
-  return await executeTool(ctx, agent, name, args, undefined, signal)
+  return await executeTool(ctx, agent, name, args, signal)
 }
 
 /** Tool names the model would actually be offered on the next request. */
@@ -137,6 +138,46 @@ describe('deferred tool loading', () => {
     await handle.dispose()
   })
 
+  it('preserves the Chat root allowlist when discovery is excluded', async () => {
+    const { ctx } = await harness({ defer: ['Defer(*)'] })
+    ctx.tools.register(fixture('web_fetch', 'Fetch a page'))
+    ctx.tools.register(fixture('workspace_tool', 'Project-only tool'))
+    const handle = await ctx.agents.create({
+      sessionId: SessionId('chat'),
+      agentOptions: { provider: 'mock', model: 'mock' },
+      setup(agentCtx) {
+        const root = new NativeToolRegistry()
+        agentCtx.tools.setRoot({
+          register: root.register.bind(root),
+          include: root.include.bind(root),
+          get: (name, scope) => name === 'web_fetch' ? root.get(name, scope) : undefined,
+          getAll: (scope) => root.getAll(scope).filter(({ name }) => name === 'web_fetch'),
+        })
+      },
+    })
+
+    const agent = handle.agent
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent, toolStep: ToolStep.capture(ctx.tools, agent) })
+    expect(assembly.tools.map(({ name }) => name)).toEqual(['web_fetch'])
+    expect((await execute(ctx, agent, 'web_fetch', {})).isError).toBe(false)
+    await handle.dispose()
+  })
+
+  it('keeps the MCP loader and the tool it registers in the agent scope callable', async () => {
+    const { ctx } = await harness({ defer: ['Defer(*)'] })
+    const loader = 'mcp__example__load_tools'
+    ctx.tools.register({
+      ...fixture(loader, 'Load tools from the MCP server'),
+      guidance: { section: 'mcp:example:tools', order: 'MCP_SERVERS', text: 'MCP tool catalog' },
+    })
+    const agent = await createAgent(ctx, 'mcp-load')
+    const loaded = 'mcp__example__lookup'
+    expect(await offered(ctx, agent)).toContain(loader)
+    agent.ctx.tools.register(fixture(loaded, 'Loaded on demand'))
+    expect(await offered(ctx, agent)).toContain(loaded)
+    expect((await execute(ctx, agent, loaded, {})).isError).toBe(false)
+  })
+
   it('reports unavailable for a name that does not exist', async () => {
     const { ctx } = await harness({ defer: ['Defer(*)'] })
     ctx.tools.register(fixture('read_file', 'Read a local file'))
@@ -158,7 +199,7 @@ describe('deferred tool loading', () => {
 
     await mountPresetScope(ctx, agent, ['read', 'bash', 'glob'])
 
-    expect(ctx.tools.schemas().map(schema => schema.name)).toEqual(['global_echo'])
+    expect(ctx.tools.getAll().map(schema => schema.name)).toEqual(['global_echo'])
     expect(await offered(ctx, agent)).toEqual([TOOL_SEARCH_NAME, DEFER_EXECUTE_TOOL_NAME].sort())
 
     const found = await execute(ctx, agent, TOOL_SEARCH_NAME, { tool_names: ['glob'] })

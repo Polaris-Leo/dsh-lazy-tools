@@ -35,9 +35,9 @@
 永远不会进入模型上下文。模型通过 `tool_search` 按需发现它们，激活后
 即可直接调用。
 
-剔除发生在 `system-prompt/assemble` 这条 waterfall 上——也就是 agent loop
-真正发给模型的那份 per-scope 工具表（它同时决定请求头与提供商的工具声明）。
-本插件**不修改工具注册表**，所以它不关心工具来自哪个平面。
+插件为每个 agent 添加 DSH 作用域限制。原生模式通过工具声明直接调用，PTC 模式
+通过 `run_code` 的 `tools:sdk` 声明和调用。搜索目录读取当前 agent 的工具，
+并保留宿主设置的其他限制。
 
 这是一个**纯粹的暴露控制层**：
 
@@ -59,9 +59,7 @@ Anthropic `tool_reference` 或 OpenAI 的 deferred-tool input items）。
 - ⚡ **懒激活** — 命中的工具记入该 agent 的激活集合，下一轮模型请求即可
   直接调用。
 - ⚡ **按名激活** — `defer_execute_tool` 按精确工具名直接激活一个已知工具。
-- 🧭 **无侵入** — 不碰注册表：只在 `system-prompt/assemble` 上对模型可见的
-  工具列表做减法，因此与任何其他 `restrict`、任何工具来源、任何平面天然共存，
-  绝不放宽其他策略。
+- 🧭 **按作用域生效** — 延迟规则与 DSH 的其他 `restrict` 规则共同生效。
 - 🎛️ **灵活配置** — CodeBuddy 风格 `Defer(...)` / `NoDefer(...)` 模式，支持 `*`
   通配符。
 - 🛡️ **自保守卫** — `tool_search` 与 `defer_execute_tool` 注册在 agent 自身作用域，
@@ -75,37 +73,22 @@ Anthropic `tool_reference` 或 OpenAI 的 deferred-tool input items）。
 
 ## 安装
 
-从 GitHub 仓库安装为外部 bundle：
+本分支面向 **DeepSeek Harness 0.3.0-rc.3**。兼容范围固定在 rc.3，其中
+PTC 的搜索目录依赖此版本选择工具注册表的实现。
+
+在本地仓库目录构建后，将其装入 DSH 的 `web` profile。使用其他 profile 时，
+将命令中的 `web` 替换为对应名称。
 
 ```bash
-dsh plugin --profile <profile> add github:studyzy/dsh-lazy-tools
+pnpm install --frozen-lockfile
+pnpm run build
+dsh plugin --profile web add "link:$(pwd)"
 ```
 
-> `git:github.com/...` 不是合法的 pnpm 语法——它会被当成 SSH 远端，在没配
-> GitHub SSH key 的机器上报 `Could not read from remote repository`。用
-> `github:user/repo`（或 `git+https://github.com/user/repo.git`）走 HTTPS。
->
-> 安装后**需要重启 DSH**：bundle 层只在启动时加载，当前进程不会热加载。
->
-> 也可以先 `git clone` 到本地，再从本地目录安装。该 bundle 通过
-> `cordis.patch.yml` 注入一个名为 `lazy-tools` 的插件。
-
-### 兼容性
-
-本插件面向 **DeepSeek Harness 0.2.0-rc.2**（`@deepseek-ai/dsh-*` 0.2.0-rc.2、
-`@deepseek-ai/cordis` 4.0.4、`@deepseek-ai/schemastery` 3.18.4）。
-`package.json` 的 `peerDependencies` 声明了这些精确版本，与 DSH 内置的
-运行时依赖一致，因此安装时 `pnpm peers check` 不会报出本插件的 peer 缺失：
-
-```bash
-# 本地目录安装（开发时更新依赖后刷新 profile 依赖树）
-dsh plugin --profile <profile> add link:/path/to/dsh-lazy-tools
-```
-
-> 升级 DSH 后若 `pnpm peers check` 提示本插件 peer 版本不匹配，把
-> `package.json` 的 `peerDependencies` / `devDependencies` 对齐到新的
-> `@deepseek-ai/dsh-*` 版本，重新 `pnpm install && pnpm run check`，
-> 再执行一次上面的 `add` 即可。
+安装后重启该 profile。在 PTC 模式下，从 `run_code` 调用
+`tools.tool_search(...)` 或 `tools.defer_execute_tool(...)`。Chat 等禁用
+发现工具的模式沿用宿主的工具列表。DSH 自带的 MCP 加载器及其已经加载到
+当前 agent 的工具保持可调用。
 
 ## 配置
 
@@ -337,8 +320,8 @@ config:
 |---|---|
 | `tool_search` | 搜索当前不可见的工具。`tool_names` 精确查找，`queries` 关键词查找（中英文）。命中即激活并返回匹配结果。 |
 | `defer_execute_tool` | 按精确工具名激活一个延迟工具，使模型可直接调用。适合激活已知名字的工具。 |
-| 隐藏 | 在 `system-prompt/assemble` 上，把被延迟的工具从该 scope 的模型可见工具列表中剔除（注册表本身不动）。 |
-| 拦截 | `tools/pre-execute` 监听器会在模型直接调用未加载的延迟工具时返回 `deny`，提示先调用 `tool_search` 或 `defer_execute_tool`。 |
+| 隐藏 | DSH 的作用域限制从原生工具声明和 PTC 程序绑定中移除尚未激活的继承工具。 |
+| 拦截 | DSH 在工具派发时拒绝调用该步骤未声明的工具。 |
 | 激活 | 命中的工具记入该 agent 的激活集合，从下一轮模型请求开始出现在工具列表中，可直接调用。 |
 | 解析生效配置 | 按该 agent 的 `cwd` 取出生效配置：项目级存储里有该项目就用它，否则用全局配置。插件安装时同步读入，故首个请求即已生效。 |
 | 自动调优 | 会话创建时（每个项目每天最多一次）在后台扫描该项目历史，把排名前 N 的工具写入项目级存储，并立即重算该项目 agent 的可见性。 |
@@ -357,9 +340,8 @@ model: tool_search({ tool_names: ["todo_write"] })
 
 ## 设计约束与已知限制
 
-- **激活后下一轮生效。** `tool_search` 激活工具后，*当前*模型请求的工具列表
-  已经固定（工具表在下一轮请求头才更新），因此同一轮内直接调用仍会被
-  `tools/pre-execute` 拦截。请在结果返回后、下一轮再调用。
+- **激活后下一个模型步骤生效。** 当前请求的工具声明和 PTC 绑定已经固定。
+  等搜索或激活结果返回后，再在下一个模型步骤调用该工具。
 - **延迟工具在搜索前不可见。** 模型看不到延迟工具的名字，只能依赖
   `tool_search` 的检索来发现它们。
 - **与其他限制天然兼容。** 插件只对模型可见列表做减法，绝不放宽其他

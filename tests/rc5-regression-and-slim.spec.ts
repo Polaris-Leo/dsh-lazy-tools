@@ -6,7 +6,8 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { SessionId, type JsonValue } from '@deepseek-ai/dsh-session'
 import { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import { attachPresentAs, defineContentToolFixture, executeTool } from './fixture-tools.ts'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { defineContentToolFixture, executeTool, TestPtcRuntime } from './fixture-tools.ts'
 import * as LazyTools from '../src/index.ts'
 import { DEFER_EXECUTE_TOOL_NAME, TOOL_SEARCH_NAME, type Config } from '../src/index.ts'
 import { isGuardTool } from '../src/config.ts'
@@ -30,21 +31,18 @@ function fixture(name: string, description: string, parameters: Record<string, u
   })
 }
 
-async function harness(config: Config = {}): Promise<{ ctx: Context; plugin: Fiber }> {
+async function harness(config: Config = {}, mode: 'native' | 'ptc' = 'native'): Promise<{ ctx: Context; plugin: Fiber }> {
   const ctx = new Context()
   contexts.push(ctx)
-  await mountAgentLoopTestDependencies(ctx)
+  if (mode === 'ptc') await ctx.plugin(TestPtcRuntime)
+  await mountAgentLoopTestDependencies(ctx, { tools: { mode } })
   await ctx.plugin(AgentLoop, { agents: [] })
-  ctx.provide('ptcRuntime')
-  ctx.ptcRuntime = { language: 'typescript', programFormat: 'function-body' }
   const plugin = await ctx.plugin(LazyTools, config)
   return { ctx, plugin }
 }
 
 async function createAgent(ctx: Context, id: string): Promise<Agent> {
-  const agent = await ctx.agentLoop.create(SessionId(id), { provider: 'mock', model: 'mock' })
-  attachPresentAs(agent)
-  return agent
+  return await ctx.agentLoop.create(SessionId(id), { provider: 'mock', model: 'mock' })
 }
 
 async function execute(
@@ -52,9 +50,8 @@ async function execute(
   agent: Agent,
   name: string,
   args: JsonValue,
-  parent?: any,
 ): Promise<ToolExecutionResult> {
-  return await executeTool(ctx, agent, name, args, parent, signal)
+  return await executeTool(ctx, agent, name, args, signal)
 }
 
 async function offered(ctx: Context, agent: Agent): Promise<string[]> {
@@ -206,8 +203,8 @@ describe('DSH 0.2.1-rc.5 & tool-slim keep strategy regression', () => {
     await handle.dispose()
   })
 
-  it('measures baseline vs candidate schema size in PTC and Native modes', async () => {
-    const { ctx } = await harness()
+  it('reduces the rendered PTC SDK size', async () => {
+    const { ctx, plugin } = await harness({}, 'ptc')
 
     // Create a realistic tool catalog simulating the 140+ tools found in real DSH desktop profile
     const simulatedTools: { name: string; desc: string; params: Record<string, unknown> }[] = []
@@ -311,35 +308,18 @@ describe('DSH 0.2.1-rc.5 & tool-slim keep strategy regression', () => {
     }
 
     const agent = await createAgent(ctx, 'agent-measurement')
-    agent.ctx.tools.presentAs('ptc')
+    const assemble = () => ctx.systemPrompt.assemble({
+      scope: agent,
+      toolStep: ToolStep.capture(ctx.tools, agent),
+    })
+    const candidate = await assemble()
+    await plugin.dispose()
+    const baseline = await assemble()
+    const candidateSdkSection = candidate.sections.find((s) => s.name === 'tools:sdk')
+    const baselineSdkSection = baseline.sections.find((s) => s.name === 'tools:sdk')
 
-    // 1. Measure Candidate (with lazy-tools keep strategy)
-    const candidateAssembly = await ctx.systemPrompt.assemble({ scope: agent })
-    const candidateSdkSection = candidateAssembly.sections.find((s) => s.name === 'tools:sdk')
-    const candidateSdkLen = candidateSdkSection?.text.length ?? 0
-
-    // 2. Measure Baseline (without lazy-tools filtering)
-    // To measure baseline, get raw unfiltered SDK rendering
-    const rawSchemas = ctx.tools.schemas(agent)
-    // Baseline character count if all schemas were rendered in PTC tools:sdk
-    let baselineSdkApproxLen = 0
-    for (const s of rawSchemas) {
-      baselineSdkApproxLen += JSON.stringify(s).length + s.name.length * 3 + (s.description?.length ?? 0)
-    }
-
-    const candidateEstimatedTokens = Math.round(candidateSdkLen / 4.5)
-    const baselineEstimatedTokens = Math.round((baselineSdkApproxLen + candidateSdkLen) / 4.5)
-    const tokensSaved = baselineEstimatedTokens - candidateEstimatedTokens
-
-    console.log('\n--- Tool Schema Size Measurement ---')
-    console.log(`Total tools registered in host: ${simulatedTools.length}`)
-    console.log(`Candidate active tools in prompt: ${candidateSdkSection?.text.split('\n').filter(l => l.includes(': {')).length ?? 0}`)
-    console.log(`Candidate tools:sdk character length: ${candidateSdkLen} (~${candidateEstimatedTokens} tokens)`)
-    console.log(`Baseline tools:sdk character length: ${candidateSdkLen + baselineSdkApproxLen} (~${baselineEstimatedTokens} tokens)`)
-    console.log(`Estimated Token Savings per step: ~${tokensSaved} tokens (${Math.round((tokensSaved / baselineEstimatedTokens) * 100)}% reduction)`)
-    console.log('------------------------------------\n')
-
-    expect(tokensSaved).toBeGreaterThan(0)
+    expect(candidateSdkSection?.text.length).toBeLessThan(baselineSdkSection!.text.length)
+    expect(baselineSdkSection?.text).toContain('codex_sketch')
     expect(candidateSdkSection?.text).not.toContain('codex_sketch')
     expect(candidateSdkSection?.text).not.toContain('codex_image_generate')
     expect(candidateSdkSection?.text).toContain('read')

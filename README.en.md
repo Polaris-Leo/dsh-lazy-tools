@@ -38,10 +38,10 @@ Deferred tools are removed from the **tool list the model sees**, so their
 schemas (and names) never reach the model context. The model discovers them on
 demand through `tool_search`, then calls them directly after activation.
 
-Removal happens on the `system-prompt/assemble` waterfall — the per-scope tool
-list the agent loop actually sends (it becomes the request header and the
-provider's tool declarations). The plugin never mutates the tool registry, so it
-does not care which plane a tool comes from.
+The plugin adds a DSH restriction for each agent. Native mode declares tools
+directly. PTC mode declares program bindings in the `run_code` SDK section.
+The search catalog uses the current agent's tools and respects other host
+restrictions.
 
 This is a **pure exposure-control layer**:
 
@@ -66,10 +66,8 @@ or OpenAI's deferred-tool input items.
   set and become directly callable from the next model request.
 - ⚡ **Activate by name** — `defer_execute_tool` activates a known tool by its
   exact name.
-- 🧭 **Non-intrusive** — the registry is never touched: the plugin only
-  subtracts from the model-facing tool list on `system-prompt/assemble`, so it
-  coexists with every other `restrict`, every tool source, and every plane, and
-  never widens another policy.
+- 🧭 **Scoped restrictions** — defer rules compose with DSH's other
+  `restrict` calls.
 - 🎛️ **Flexible configuration** — CodeBuddy-style `Defer(...)` / `NoDefer(...)`
   patterns with `*` wildcards.
 - 🛡️ **Self-safe guards** — `tool_search` and `defer_execute_tool` are
@@ -87,40 +85,24 @@ or OpenAI's deferred-tool input items.
 
 ## Installation
 
-Install from the GitHub repository as an external bundle:
+This branch targets **DeepSeek Harness 0.3.0-rc.3**. The compatibility
+range is pinned to rc.3 because the PTC search catalog uses that release's
+registry selection implementation.
+
+From your local checkout, build the plugin and install it into the DSH
+`web` profile. Substitute your profile name if you use a different one.
 
 ```bash
-dsh plugin --profile <profile> add github:studyzy/dsh-lazy-tools
+pnpm install --frozen-lockfile
+pnpm run build
+dsh plugin --profile web add "link:$(pwd)"
 ```
 
-> `git:github.com/...` is not valid pnpm syntax — it is treated as an SSH
-> remote and fails with `Could not read from remote repository` on machines
-> without a GitHub SSH key. Use `github:user/repo` (or
-> `git+https://github.com/user/repo.git`) to go over HTTPS.
->
-> **Restart DSH after installing**: bundle layers load only at startup, so the
-> running process will not pick the plugin up.
->
-> You may also `git clone` it locally and install from the directory. The
-> bundle injects a plugin named `lazy-tools` via `cordis.patch.yml`.
-
-### Compatibility
-
-This plugin targets **DeepSeek Harness 0.2.0-rc.2** (`@deepseek-ai/dsh-*`
-0.2.0-rc.2, `@deepseek-ai/cordis` 4.0.4, `@deepseek-ai/schemastery` 3.18.4).
-Those exact versions are declared in `peerDependencies`, matching the runtime
-dependencies DSH ships, so `pnpm peers check` reports no missing peers for this
-plugin:
-
-```bash
-# local directory install (refresh the profile dependency tree after changing deps)
-dsh plugin --profile <profile> add link:/path/to/dsh-lazy-tools
-```
-
-> If a DSH upgrade makes `pnpm peers check` report mismatched peers for this
-> plugin, align `peerDependencies` / `devDependencies` to the new
-> `@deepseek-ai/dsh-*` versions, rerun `pnpm install && pnpm run check`, then
-> repeat the `add` command above.
+Restart the profile after installation. In PTC mode, call
+`tools.tool_search(...)` or `tools.defer_execute_tool(...)` through
+`run_code`. Modes whose registry excludes discovery tools, such as Chat,
+retain the host's tool list. DSH's MCP loaders and the tools they have
+already loaded into the current agent remain callable.
 
 ## Configuration
 
@@ -385,8 +367,8 @@ config:
 |---|---|
 | `tool_search` | Searches tools that are not currently visible. `tool_names` does an exact lookup, `queries` does a keyword lookup (Chinese and English). Matches are activated and returned. |
 | `defer_execute_tool` | Activates a deferred tool by exact name so the model can call it directly. Useful for activating a tool the model already knows about. |
-| Hiding | On `system-prompt/assemble`, deferred tools are filtered out of that scope's model-facing tool list (the registry itself is untouched). |
-| Interception | A `tools/pre-execute` listener returns `deny` when the model calls a not-yet-loaded deferred tool directly, pointing back to `tool_search` / `defer_execute_tool`. |
+| Hiding | A DSH scope restriction removes inactive inherited tools from native declarations and PTC bindings. |
+| Interception | At dispatch, DSH rejects tools that the current model step did not declare. |
 | Activation | Matched tools are recorded in the agent's activation set and appear in the tool list — directly callable — from the next model request. |
 | Resolving the effective config | Looks up the agent's `cwd`: a project entry in the store wins, otherwise the global configuration applies. Loaded synchronously at install, so the first request already honors it. |
 | Auto-tuning | On session start (at most once per project per day) scans that project's history in the background, writes the top-ranked tools to the per-project store, and immediately re-ranks that project's agents. |
@@ -405,11 +387,9 @@ next turn: model calls todo_write directly (full schema now in the tools list)
 
 ## Design constraints & known limitations
 
-- **Activation applies from the next turn.** After `tool_search` activates a
-  tool, the *current* model request's tool list is already fixed (schemas
-  arrive through the next request header), so a direct call in the same turn is
-  still intercepted by `tools/pre-execute`. Call it on the next turn after the
-  result returns.
+- **Activation applies from the next model step.** The current step already
+  captured its tool declarations and PTC bindings. Call the activated tool on
+  the next model step, after the activation result comes back.
 - **Deferred tools are invisible until searched.** The model does not see
   deferred tools' names; it relies on `tool_search`'s retrieval to discover
   them.
