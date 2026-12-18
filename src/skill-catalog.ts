@@ -1,7 +1,8 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { readCatalog } from './dsh-registry.ts'
 import { searchSchemas } from './search.ts'
 
@@ -18,6 +19,7 @@ interface CatalogSource {
   readonly form: 'catalog'
   readonly entries: readonly Entry[]
   readonly incomplete?: true
+  /** DSH marks full replacement catalogs with update, including empty replacements. */
   readonly update?: true
   readonly lazyToolsPreview?: true
 }
@@ -43,16 +45,52 @@ function escape(value: string): string {
 
 /** Project one DSH catalog at admission while retaining the full authorized search index in memory. */
 export function installSkillCatalog(ctx: Context, agent: Agent, limit: number): () => void {
-  let candidates: readonly Entry[] = []
+  interface SearchIndex {
+    readonly loader: ToolDefinition
+    readonly entries: readonly Entry[]
+  }
+
+  const { session } = agent
+  let latestIndex: SearchIndex | undefined
+  let previewCache: { generation: number; source?: CatalogSource } | undefined
+  const assemblySteps = new WeakMap<AbortSignal, ToolStep>()
+  const stepIndexes = new WeakMap<ToolStep, SearchIndex>()
+
+  function currentLoader(): ToolDefinition | undefined {
+    const { definitions } = readCatalog(ctx.tools, agent)
+    return definitions.includes(search) ? definitions.find(tool => tool.name === 'skill') : undefined
+  }
+
+  async function visibleCatalog(signal: AbortSignal): Promise<CatalogSource | undefined> {
+    const generation = session.surface.replaceGeneration
+    if (previewCache?.generation === generation) return previewCache.source
+    const end = session.seq
+    const events = await session.readEvents()
+    signal.throwIfAborted()
+    if (session.seq !== end || session.surface.replaceGeneration !== generation) {
+      throw new Error('the session surface changed during catalog discovery')
+    }
+    const visible = new Set(session.surface.nodes)
+    const previous = events.findLast(event => event.type === 'user/message'
+      && visible.has(event.seq) && catalogSource(event.data) !== undefined)
+    const source = previous?.type === 'user/message' ? catalogSource(previous.data) : undefined
+    previewCache = { generation, source }
+    return source
+  }
+
   const search = defineTool({
     name: SEARCH,
     host: 'independent',
     description: 'Find skills omitted from the compact session catalog. Search by keyword or exact name, then use skill with the exact name to load instructions.',
     parameters: { query: { type: 'string', required: true } },
     output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] },
-    async execute({ query }) {
+    async execute({ query }, { toolStep }) {
+      const index = toolStep === undefined ? latestIndex : stepIndexes.get(toolStep)
+      const candidates = index !== undefined && index.loader === currentLoader() ? index.entries : []
       const byName = new Map(candidates.map(entry => [entry.name, entry]))
-      const exact = byName.get(query.trim().toLowerCase())
+      const name = query.trim()
+      const normalized = name.toLowerCase()
+      const exact = byName.get(name) ?? candidates.find(entry => entry.name.toLowerCase() === normalized)
       const matches = exact ? [brief(exact)] : searchSchemas(query, candidates, 5).map(name => brief(byName.get(name)!))
       return matches.length === 0
         ? 'No matching skills found in the compact catalog index.'
@@ -60,28 +98,54 @@ export function installSkillCatalog(ctx: Context, agent: Agent, limit: number): 
     },
   })
   const unregister = agent.ctx.tools.register(search)
+  const stopAssembly = agent.ctx.on('system-prompt/assemble', (_assembly, { agent: current, signal, toolStep }, next) => {
+    if (current === agent && signal !== undefined && toolStep !== undefined) assemblySteps.set(signal, toolStep)
+    return next()
+  })
+  const stopEvents = ctx.on('session/event', (subject, event) => {
+    if (subject !== session || previewCache?.generation !== session.surface.replaceGeneration) return
+    const source = event.type === 'user/message' ? catalogSource(event.data) : undefined
+    if (source !== undefined) previewCache.source = source
+  })
   const stop = agent.ctx.on('agent/pre-step', async ({ agent: current, signal }, next) => {
     if (current !== agent) return next()
-    candidates = []
+    // AgentLoop captures ToolStep before this waterfall and admits one step at a
+    // time. Each model call reads the index bound to its own captured ToolStep.
+    const toolStep = assemblySteps.get(signal)
+    assemblySteps.delete(signal)
+    const retained = latestIndex
     const decision = await next()
     if (decision.kind === 'reject' || signal.aborted) return decision
     const index = decision.messages.findIndex(message => catalogSource(message) !== undefined)
     const source = index < 0 ? undefined : catalogSource(decision.messages[index])
-    if (!source || source.incomplete || source.lazyToolsPreview || source.entries.length === 0) return decision
-    const entries = source.entries.slice(0, limit).map(brief)
-    if (entries.length === source.entries.length
-      && entries.every((entry, i) => entry.description === source.entries[i].description)) return decision
+    function useIndex(value: SearchIndex | undefined) {
+      latestIndex = value
+      if (toolStep !== undefined && value !== undefined) stepIndexes.set(toolStep, value)
+    }
 
     try {
-      const { definitions } = readCatalog(ctx.tools, agent)
-      if (!definitions.includes(search) || !definitions.some(tool => tool.name === 'skill')) return decision
-      const events = await agent.session.readEvents()
+      const loader = currentLoader()
+      if (loader === undefined || source?.incomplete || source?.entries.length === 0) {
+        useIndex(undefined)
+        return decision
+      }
+      if (!source || source.lazyToolsPreview) {
+        useIndex(retained?.loader === loader ? retained : undefined)
+        return decision
+      }
+      const entries = source.entries.slice(0, limit).map(brief)
+      if (entries.length === source.entries.length
+        && entries.every((entry, i) => entry.description === source.entries[i].description)) {
+        useIndex({ loader, entries: source.entries })
+        return decision
+      }
+      const previousSource = await visibleCatalog(signal)
       signal.throwIfAborted()
-      const visible = new Set(agent.session.surface.nodes)
-      const previous = events.findLast(event => event.type === 'user/message'
-        && visible.has(event.seq) && catalogSource(event.data) !== undefined)
-      const previousSource = previous?.type === 'user/message' ? catalogSource(previous.data) : undefined
-      candidates = source.entries
+      if (currentLoader() !== loader) {
+        useIndex(undefined)
+        return decision
+      }
+      useIndex({ loader, entries: source.entries })
       const messages = [...decision.messages]
       // DSH proposes the full catalog again because the admitted metadata now
       // describes the preview. Admit a replacement only when the preview changes.
@@ -108,13 +172,15 @@ export function installSkillCatalog(ctx: Context, agent: Agent, limit: number): 
       return { ...decision, messages }
     } catch (error: unknown) {
       if (signal.aborted) throw error
-      candidates = []
+      useIndex(undefined)
       ctx.logger.warn(`lazy-tools: could not compact the skill catalog (${String(error)})`)
       return decision
     }
   }, { prepend: true })
   return () => {
     stop()
+    stopEvents()
+    stopAssembly()
     unregister()
   }
 }
