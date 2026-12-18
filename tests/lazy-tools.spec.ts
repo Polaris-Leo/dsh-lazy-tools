@@ -63,7 +63,8 @@ describe('compact skill catalog', () => {
     const unregisterSkill = ctx.tools.register(fixture('skill', 'Load a skill by name'))
     let entries = [
       { name: 'formatting', description: 'Lint and format code. '.repeat(15) },
-      { name: 'issue-triage', description: 'Prioritize incoming reports.' },
+      { name: 'issue-triage', description: 'Prioritize incoming reports. 按严重程度整理用户反馈。' },
+      { name: 'backup-restore', description: '从备份恢复数据库。' },
       ...Array.from({ length: 6 }, (_, i) => ({ name: `team-blue-extra-${i}`, description: 'Team Blue' })),
       { name: 'Team-Blue', description: 'Exact match' },
     ]
@@ -109,6 +110,10 @@ describe('compact skill catalog', () => {
     expect(search.isError ? undefined : search.value).toContain('issue-triage')
     const match = await executeTool(ctx, agent, 'skill_search', { query: 'team-blue' }, signal, steps[0])
     expect(match.isError ? undefined : match.value).toBe('- Team-Blue: Exact match')
+    const chineseMatch = await executeTool(ctx, agent, 'skill_search', { query: '用户反馈' }, signal, steps[0])
+    expect(chineseMatch.isError ? undefined : chineseMatch.value).toBe(
+      '- issue-triage: Prioritize incoming reports. 按严重程度整理用户反馈。',
+    )
     expect((await execute(ctx, agent, 'skill', {})).isError).toBe(false)
 
     emitCatalog = false
@@ -211,17 +216,21 @@ describe('deferred tool loading', () => {
     expect(blocked.error.message).toMatch(/deferred and not yet loaded/)
   })
 
-  it('loads a tool via tool_search and offers it on the next request', async () => {
-    const { ctx } = await harness({ defer: ['glob'] })
+  it('loads a tool via a Chinese tool_search phrase and offers it on the next request', async () => {
+    const { ctx } = await harness({ defer: ['glob', 'database_backup'] })
     ctx.tools.register(fixture('read_file', 'Read a local file'))
-    ctx.tools.register(fixture('glob', 'Find files by pattern'))
+    ctx.tools.register(fixture('glob', 'Find files by pattern. 使用通配符搜索工作区文件。'))
+    ctx.tools.register(fixture('database_backup', '创建并验证数据库备份。'))
     const agent = await createAgent(ctx, 'search')
 
-    const found = await execute(ctx, agent, TOOL_SEARCH_NAME, { tool_names: ['glob'] })
+    const found = await execute(ctx, agent, TOOL_SEARCH_NAME, { queries: ['搜索工作区文件'] })
     expect(found.isError ? undefined : found.value).toMatchObject({
       matches: [{ name: 'glob', status: 'loaded' }],
+      remainingDeferred: 1,
     })
-    expect(await offered(ctx, agent)).toContain('glob')
+    const names = await offered(ctx, agent)
+    expect(names).toContain('glob')
+    expect(names).not.toContain('database_backup')
     const ran = await execute(ctx, agent, 'glob', {})
     expect(ran.isError).toBe(false)
   })

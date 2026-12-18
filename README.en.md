@@ -179,6 +179,9 @@ then use the native `skill` tool to load the instructions. Users can still invok
 a skill with `/name`. The DSH catalog is used when either tool is unavailable in
 the current scope or DSH reports incomplete skill discovery.
 
+Both `tool_search` and `skill_search` accept continuous Chinese phrases such as
+`文件搜索` and mixed Chinese and English queries. Exact names take priority.
+
 Set this option in `cordis.patch.yml`. Use fresh sessions to compare input sizes,
 since existing catalogs remain in session history.
 

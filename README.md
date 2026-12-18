@@ -157,6 +157,8 @@ dsh plugin --profile web add "link:$(pwd)"
 `skill` 读取全文。用户仍可输入 `/技能名` 直接加载。若当前作用域无法调用原生
 `skill` 或 `skill_search`，或 DSH 报告技能发现不完整，则保留宿主的目录。
 
+`tool_search` 和 `skill_search` 都支持 `文件搜索` 这样的连续中文查询，也支持中英混合查询。精确名称优先。
+
 这个选项通过 `cordis.patch.yml` 配置。建议在新会话比较开关前后的输入，旧会话中已写入的目录仍属于历史。
 
 ### 在界面里配置

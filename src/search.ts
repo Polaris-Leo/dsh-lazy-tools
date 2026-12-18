@@ -1,49 +1,62 @@
 /**
- * Keyword search and manifest building for the `tool_search` tool.
+ * Shared keyword ranking for tool and skill discovery.
  *
- * A lightweight weighted ranking over tool name + description (exact name >
- * name token > description token), sufficient for on-demand discovery. The
- * BM25 implementation in dsh-tool-search is a possible upgrade but is not
- * needed for the initial version.
+ * An exact name takes precedence. English matches words, while Chinese can
+ * match a whole phrase or all of its multi-character words.
  * @module @nakiripolaris/dsh-lazy-tools/search
  */
 
 type SearchEntry = { readonly name: string; readonly description: string }
 
-function tokenize(text: string): Set<string> {
-  return new Set(
-    text
-      .toLowerCase()
-      .split(/[^a-z0-9\u4e00-\u9fff]+/)
-      .filter((token) => token.length > 0),
-  )
+const chineseWords = new Intl.Segmenter('zh', { granularity: 'word' })
+
+interface Phrase {
+  readonly text: string
+  readonly words: readonly string[]
 }
 
-function rankTool(schema: SearchEntry, queryTokens: ReadonlySet<string>): number {
-  const nameTokens = tokenize(schema.name)
-  const descTokens = tokenize(schema.description)
+function rankEntry(entry: SearchEntry, words: ReadonlySet<string>, phrases: readonly Phrase[]): number {
+  const name = entry.name.toLowerCase()
+  const description = entry.description.toLowerCase()
+  const nameWords = new Set(name.match(/[a-z0-9]+/g))
+  const descriptionWords = new Set(description.match(/[a-z0-9]+/g))
   let score = 0
-  for (const token of queryTokens) {
-    if (schema.name.toLowerCase() === token) score += 100
-    else if (nameTokens.has(token)) score += 10
-    if (descTokens.has(token)) score += 3
+  for (const word of words) {
+    if (name === word) score += 100
+    else if (nameWords.has(word)) score += 10
+    if (descriptionWords.has(word)) score += 3
+  }
+  for (const phrase of phrases) {
+    if (name.includes(phrase.text)) score += 20
+    else if (description.includes(phrase.text)) score += 8
+    // Multi-character words can appear in a different order. Requiring all of
+    // them avoids matching a long query on one common word such as 文件.
+    else if (phrase.words.length > 1
+      && phrase.words.every(word => name.includes(word) || description.includes(word))) score += 3
   }
   return score
 }
 
 /**
- * Return tool names matching the query, ranked and capped at `limit`.
+ * Return matching entry names, ranked and capped at `limit`.
  * @param query - keyword query (Chinese and English both work).
  * @param schemas - the searchable catalog.
  * @param limit - maximum number of matches to return.
  * @returns matched tool names ordered by descending score.
  */
 export function searchSchemas(query: string, schemas: readonly SearchEntry[], limit: number): string[] {
-  const queryTokens = tokenize(query)
+  const exactName = query.trim().toLowerCase()
+  const words = new Set(exactName.match(/[a-z0-9]+/g))
+  const phrases = [...new Set(exactName.match(/\p{Script=Han}+/gu))].map(text => ({
+    text,
+    words: [...new Set([...chineseWords.segment(text)]
+      .filter(({ segment, isWordLike }) => isWordLike && [...segment].length >= 2)
+      .map(({ segment }) => segment))],
+  }))
   return schemas
-    .map((schema) => ({ name: schema.name, score: rankTool(schema, queryTokens) }))
-    .filter((result) => result.score > 0)
-    .sort((left, right) => right.score - left.score)
+    .map((entry) => ({ name: entry.name, exact: entry.name.toLowerCase() === exactName, score: rankEntry(entry, words, phrases) }))
+    .filter((result) => result.exact || result.score > 0)
+    .sort((left, right) => Number(right.exact) - Number(left.exact) || right.score - left.score)
     .slice(0, limit)
     .map((result) => result.name)
 }
