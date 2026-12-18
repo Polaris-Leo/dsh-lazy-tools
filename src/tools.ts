@@ -130,10 +130,13 @@ export function buildTools(access: ToolsAccess): {
           results.set(activatedName, status)
         }
       }
-      for (const query of queries) {
-        const found = searchSchemas(query, access.catalog, top_k)
-        for (const [activatedName, status] of access.activate(found)) {
-          if (!results.has(activatedName)) results.set(activatedName, status)
+      if (queries.length > 0) {
+        // Give every query the same deferred list, so repeating a query in a
+        // batch cannot load more tools after consuming its first matches.
+        const deferred = access.catalog.filter(({ name }) => access.deferredNames.has(name))
+        const found = new Set(queries.flatMap(query => searchSchemas(query, deferred, top_k)))
+        for (const [activatedName, status] of access.activate([...found])) {
+          results.set(activatedName, status)
         }
       }
 

@@ -24,7 +24,7 @@
  * @module @nakiripolaris/dsh-lazy-tools/project-config
  */
 
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
@@ -172,11 +172,13 @@ export async function readProjectOverride(cwd: string, home?: string): Promise<P
  * @param cwd - absolute project working directory.
  * @param override - the configuration to record for it.
  * @param home - harness home override.
+ * @param signal - optional cancellation before replacing the store.
  */
 export async function writeProjectOverride(
   cwd: string,
   override: ProjectOverride,
   home?: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   const path = storePath(home)
   // Serialize within this process: the read-modify-write below is not atomic
@@ -184,15 +186,21 @@ export async function writeProjectOverride(
   // lose one entry. Each write chains onto the previous one for the same store.
   const previous = writes.get(path) ?? Promise.resolve()
   const run = previous.then(async (): Promise<void> => {
+    if (signal?.aborted) return
     const store = await readStore(home)
     const next: ProjectStore = {
       version: PROJECT_STORE_VERSION,
       projects: { ...store.projects, [cwd]: override },
     }
     await mkdir(dirname(path), { recursive: true })
+    if (signal?.aborted) return
     // A per-call unique suffix keeps two processes from sharing a temp name.
     const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`
     await writeFile(temporary, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 })
+    if (signal?.aborted) {
+      await rm(temporary, { force: true })
+      return
+    }
     await rename(temporary, path)
   })
   // The chain must survive a failed write, but the caller still sees the error.

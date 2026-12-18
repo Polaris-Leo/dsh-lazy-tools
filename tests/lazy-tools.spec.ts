@@ -250,6 +250,25 @@ describe('deferred tool loading', () => {
     expect(ran.isError).toBe(false)
   })
 
+  it('gives keyword search slots to deferred tools and still looks up active tools by exact name', async () => {
+    const { ctx } = await harness({ defer: ['workspace_lookup', 'workspace_metadata'] })
+    ctx.tools.register(fixture('file_search', 'Find file names by pattern.'))
+    ctx.tools.register(fixture('workspace_lookup', 'Search file contents across the workspace.'))
+    ctx.tools.register(fixture('workspace_metadata', 'Browse file metadata.'))
+    const agent = await createAgent(ctx, 'search-deferred-only')
+
+    const found = await execute(ctx, agent, TOOL_SEARCH_NAME, { queries: ['file search', 'file search'], top_k: 1 })
+    expect(found.isError ? undefined : found.value).toMatchObject({
+      matches: [{ name: 'workspace_lookup', status: 'loaded' }],
+      remainingDeferred: 1,
+    })
+    const exact = await execute(ctx, agent, TOOL_SEARCH_NAME, { tool_names: ['file_search'] })
+    expect(exact.isError ? undefined : exact.value).toMatchObject({
+      matches: [{ name: 'file_search', status: 'already_loaded' }],
+      remainingDeferred: 1,
+    })
+  })
+
   it('reports unavailable for a tool an independent restriction denies', async () => {
     const { ctx } = await harness({ defer: ['Defer(*)'] })
     ctx.tools.register(fixture('public_lookup', 'Find public records'))
