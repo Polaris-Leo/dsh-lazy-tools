@@ -2,7 +2,7 @@
  * Tests that a configuration edit takes effect on a running plugin.
  *
  * This is the behavior the settings page depends on and the one that is easiest
- * to get wrong. Every field of this plugin's Config is `.volatile()`, which the
+ * to get wrong. The fields edited here are `.volatile()`, which the
  * Loader applies by swapping values into the references `apply` already holds —
  * it does NOT remount the plugin. So a plugin that snapshots its config at
  * install keeps running the startup configuration forever, and a save on the
@@ -26,9 +26,13 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { defineContentToolFixture, executeTool } from './fixture-tools.ts'
 import * as LazyTools from '../src/index.ts'
 import { type Config } from '../src/index.ts'
+import { readProjectOverride, writeProjectOverride } from '../src/project-config.ts'
 
 
 /**
@@ -39,8 +43,10 @@ const VOLATILE_WRITE = Symbol.for('cosmokit.volatile.write')
 
 /** Contexts torn down after each case, so no listener leaks between tests. */
 const contexts: Context[] = []
+const tempDirs: string[] = []
 afterEach(async () => {
   for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
+  for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true })
 })
 
 /** Register a fixture tool with a trivial executor. */
@@ -84,18 +90,24 @@ type LiveRefs = Record<string, { get(): unknown; [VOLATILE_WRITE](value: unknown
 /**
  * Mount the plugin over a live agent loop.
  * @param config - the plugin's initial configuration.
+ * @param project - optional home and working directory for a saved project ranking.
  * @returns the context, the plugin's fiber, and a factory for live agents.
  */
-async function harness(config: Config) {
+async function harness(config: Config, project?: { home: string; cwd: string }) {
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(AgentLoop, {})
+  if (project !== undefined) ctx.provide('profileContext', { home: project.home })
   const plugin = await ctx.plugin(LazyTools, config)
   return {
     ctx,
     plugin,
-    createAgent: () => ctx.agentLoop.create(SessionId('live'), { provider: 'mock', model: 'mock' }),
+    createAgent: () => ctx.agentLoop.create(
+      SessionId('live'),
+      { provider: 'mock', model: 'mock' },
+      project === undefined ? undefined : { cwd: project.cwd },
+    ),
   }
 }
 
@@ -175,6 +187,28 @@ describe('live configuration edits', () => {
     expect(names).toContain('glob')
     expect(names).toContain('mcp_probe')
   })
+
+  it('switches a live agent between global rules and a saved project ranking', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'lazy-tools-live-'))
+    tempDirs.push(home)
+    const cwd = join(home, 'project')
+    const saved = { defer: ['glob'], noDefer: ['read'], tunedAt: Date.now() }
+    await writeProjectOverride(cwd, saved, home)
+    const globalRules = { defer: ['read'], noDefer: ['glob'] }
+    const { ctx, plugin, createAgent } = await harness({ ...globalRules, autoTune: false }, { home, cwd })
+    ctx.tools.register(fixture('glob', 'Find files'))
+    ctx.tools.register(fixture('read', 'Read a file'))
+    const agent = await createAgent()
+    const visible = async () => (await offered(ctx, agent)).filter(name => name === 'glob' || name === 'read')
+
+    expect(await visible()).toEqual(['glob'])
+    settingsSave(ctx, plugin, { ...globalRules, autoTune: true })
+    expect(await visible()).toEqual(['read'])
+    settingsSave(ctx, plugin, { ...globalRules, autoTune: false })
+    expect(await visible()).toEqual(['glob'])
+    expect(await readProjectOverride(cwd, home)).toEqual(saved)
+  })
+
 it('round-trips a save through the settings plane into the model-facing list', async () => {
     const { ctx, plugin, createAgent } = await harness({ defer: ['Defer(*)'], noDefer: ['bash'] })
     for (const name of ['bash', 'glob', 'web_fetch', 'mcp_probe']) ctx.tools.register(fixture(name, name))

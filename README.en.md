@@ -133,7 +133,8 @@ built-in preset, which is what you get right after installing it.
 > been auto-tuned. With auto-tuning on (the default), a project that accumulates
 > enough history is overridden by its own measured ranking; see Configuration
 > layers and Per-project auto-tuning below. Set `autoTune: false` to keep every
-> project on this preset.
+> project on the global rules. The switch applies to open sessions, and saved
+> project rankings take effect again when auto-tuning is re-enabled.
 
 **Naming either `defer` or `noDefer` replaces the preset entirely**, so
 everything follows what you wrote: `defer: []` still means "defer nothing", and
@@ -156,7 +157,7 @@ CodeBuddy-style syntax:
 |---|---|---|---|
 | `defer` | `string[]` | see Defaults | Tool names or `Defer(pattern)` entries to defer. Bare names are equivalent to `Defer(name)`. `*` is the only wildcard — `Defer(*)` defers everything except the guard tools. |
 | `noDefer` | `string[]` | see Defaults | Tool names or `NoDefer(pattern)` entries that must stay directly callable. Bare names are equivalent to `NoDefer(name)`. **Always wins over `defer`.** |
-| `autoTune` | `boolean` | `true` | Whether to derive `defer`/`noDefer` from this project's session history; see Per-project auto-tuning. |
+| `autoTune` | `boolean` | `true` | Whether to derive and apply `defer`/`noDefer` from project session history. See Per-project auto-tuning. |
 | `autoTuneWindowDays` | `number` | `30` | Length of the history window in days. |
 | `autoTuneTopN` | `number` | `20` | How many of the most-used tools stay active. |
 | `autoTuneMinSamples` | `number` | `200` | In-window calls required before the configuration may be rewritten. |
@@ -237,7 +238,7 @@ very next request uses the new rules.
 
 ## Configuration layers: global + per-project
 
-Configuration resolves in two layers, with **project override > global**:
+Configuration resolves in two layers. When auto-tuning is enabled, **project override > global**.
 
 | Layer | Stored in | Written by | Applies to |
 |---|---|---|---|
@@ -248,8 +249,8 @@ A generated entry also records `tunedAt` (its last refresh), `sampleCalls` (the
 invocations the ranking was built from), and `sessions` (how many contributed),
 so you can judge how fresh and how well-supported that configuration is.
 
-Resolution: a project with an entry in the store uses it; every other project
-falls back to the global configuration. **Auto-tuning writes only the
+An enabled auto-tuner uses a project's saved entry when available. The global
+configuration applies otherwise. **Auto-tuning writes only the
 per-project store and never touches your global configuration**, so working
 across many repositories cannot let one project's scan clobber the rules you
 wrote by hand.
@@ -394,12 +395,12 @@ config:
 
 | Component | Role |
 |---|---|
-| `tool_search` | Searches tools that are not currently visible. `tool_names` does an exact lookup, `queries` does a keyword lookup (Chinese and English). Matches are activated and returned. |
+| `tool_search` | `queries` searches deferred tools by keyword in Chinese or English and activates matches. `tool_names` looks up an exact name and reports its status, including already available tools. |
 | `defer_execute_tool` | Activates a deferred tool by exact name so the model can call it directly. Useful for activating a tool the model already knows about. |
 | Hiding | A DSH scope restriction removes inactive inherited tools from native declarations and PTC bindings. |
 | Interception | At dispatch, DSH rejects tools that the current model step did not declare. |
 | Activation | Matched tools are recorded in the agent's activation set and appear in the tool list — directly callable — from the next model request. |
-| Resolving the effective config | Looks up the agent's `cwd`: a project entry in the store wins, otherwise the global configuration applies. Loaded synchronously at install, so the first request already honors it. |
+| Resolving the effective config | When auto-tuning is enabled, a saved project ranking for the agent's `cwd` overrides the global rules. Otherwise, the global rules apply. Saved rankings are read during installation and can apply on the first request. |
 | Auto-tuning | On session start (at most once per project per day) scans that project's history in the background, writes the top-ranked tools to the per-project store, and immediately re-ranks that project's agents. |
 
 ### Flow

@@ -51,7 +51,7 @@
  * matches the stored override is not rewritten. Set `autoTune: false` to opt
  * out.
  *
- * Configuration resolves in two layers: **project override > global config**.
+ * When auto-tuning is enabled, **project override > global config**.
  * The `defer`/`noDefer` you write here is the global rule, honored by every
  * project; a project that auto-tuning has measured gets its own override in
  * `~/.dsh/lazy-tools/projects.json`, which replaces the pattern pair for that
@@ -91,7 +91,7 @@ export interface Config {
   defer?: string[]
   /** Tool names / `NoDefer(pattern)` entries that must stay active. */
   noDefer?: string[]
-  /** Tune `defer`/`noDefer` from this project's session history. Default true. */
+  /** Tune and apply project rules from session history. Default true. */
   autoTune?: boolean
   /** Days of history the auto-tune ranking covers. Default 30. */
   autoTuneWindowDays?: number
@@ -232,12 +232,12 @@ export function apply(ctx: Context, config: LiveConfig): void {
   /** Resolve the configuration that applies to one agent's project. */
   function configFor(agent: Agent): LazyToolsConfig {
     const cwd = agent.session?.header.cwd
-    if (cwd === undefined) return globalConfig()
+    if (cwd === undefined || !config.autoTune.get()) return globalConfig()
     return projectConfigs.get(cwd) ?? globalConfig()
   }
 
   /**
-   * Per-project configuration in force for this process, keyed by the session's
+   * Saved per-project configurations, keyed by the session's
    * absolute working directory. An entry is present only for a project that has
    * an override on disk; every other project resolves to the global config.
    *
@@ -316,7 +316,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
 
   /** Start auto-tuning for one agent's project, once per project. */
   function tuneForAgent(agent: Agent): void {
-    if (!resolveAutoTuneOptions(configSnapshot(config), home).enabled) return
+    if (!config.autoTune.get()) return
     const cwd = agent.session?.header.cwd
     if (cwd !== undefined) tuneProject(cwd)
   }
@@ -496,6 +496,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
       } catch (error: unknown) {
         ctx.logger.warn(`lazy-tools: re-rank after a configuration change failed (${errorMessage(error)}); keeping the previous catalog`)
       }
+      tuneForAgent(state.agent)
     }
   })
   for (const agent of ctx.agents.list()) {

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Improve Chinese and mixed-language discovery in `tool_search` and
   `skill_search`. Prefer exact names, then rank Chinese phrase and word matches.
+- Reserve keyword search results for deferred tools and activate each match once
+  per search. Exact lookups still report the matched tool's status.
+- Apply global rules when `autoTune` is off, including in open sessions. Saved
+  project rankings take effect again when auto-tuning is re-enabled.
 
 ## [0.3.2] - 2026-12-18
 
