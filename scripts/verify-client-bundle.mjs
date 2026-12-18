@@ -97,7 +97,12 @@ const ALLOWED_EXTERNALS = new Set([
   '@deepseek-ai/dsh-client-ui-primitives',
 ])
 const requested = []
-const primitivesStub = { SettingsForm: (props) => props, SettingsValueField: (props) => props }
+const primitivesStub = {
+  SettingsForm: (props) => props,
+  SettingsValueField: (props) => props,
+  Switch: (props) => props,
+  Tag: (props) => props,
+}
 
 let face
 try {
@@ -105,7 +110,8 @@ try {
     requested.push(spec)
     if (!ALLOWED_EXTERNALS.has(spec)) throw new Error(`unexpected external "${spec}"`)
     if (spec === '@deepseek-ai/dsh-client-ui-primitives') return primitivesStub
-    throw new Error(`"${spec}" is a baseline module the harness supplies; this check stubs only primitives`)
+    if (spec === 'react') return { createElement: (type, props, ...children) => ({ type, props, children }) }
+    throw new Error(`"${spec}" is a baseline module the harness supplies; this check stubs only react and primitives`)
   })
 } catch (error) {
   check('factory materializes with the shell module table', false, String(error))
