@@ -18,19 +18,20 @@
  * which restarts the plugin — a restart would mask a plugin that snapshotted its
  * config, which is exactly the bug these cases exist to catch.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Fiber } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defineContentToolFixture, executeTool } from './fixture-tools.ts'
 import * as LazyTools from '../src/index.ts'
+import * as AutoTune from '../src/autotune.ts'
 import { type Config } from '../src/index.ts'
 import { readProjectOverride, writeProjectOverride } from '../src/project-config.ts'
 
@@ -93,12 +94,13 @@ type LiveRefs = Record<string, { get(): unknown; [VOLATILE_WRITE](value: unknown
  * @param project - optional home and working directory for a saved project ranking.
  * @returns the context, the plugin's fiber, and a factory for live agents.
  */
-async function harness(config: Config, project?: { home: string; cwd: string }) {
+async function harness(config: Config, project?: { home: string; cwd: string }, prepare?: (ctx: Context) => void) {
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   await ctx.plugin(AgentLoop, {})
   if (project !== undefined) ctx.provide('profileContext', { home: project.home })
+  prepare?.(ctx)
   const plugin = await ctx.plugin(LazyTools, config)
   return {
     ctx,
@@ -192,21 +194,69 @@ describe('live configuration edits', () => {
     const home = await mkdtemp(join(tmpdir(), 'lazy-tools-live-'))
     tempDirs.push(home)
     const cwd = join(home, 'project')
-    const saved = { defer: ['glob'], noDefer: ['read'], tunedAt: Date.now() }
+    const saved = { defer: ['glob', 'write'], noDefer: ['read'], tunedAt: Date.now() }
     await writeProjectOverride(cwd, saved, home)
-    const globalRules = { defer: ['read'], noDefer: ['glob'] }
+    const globalRules = { defer: ['read', 'write'], noDefer: ['glob'] }
     const { ctx, plugin, createAgent } = await harness({ ...globalRules, autoTune: false }, { home, cwd })
     ctx.tools.register(fixture('glob', 'Find files'))
     ctx.tools.register(fixture('read', 'Read a file'))
+    ctx.tools.register(fixture('write', 'Write a file'))
     const agent = await createAgent()
     const visible = async () => (await offered(ctx, agent)).filter(name => name === 'glob' || name === 'read')
 
     expect(await visible()).toEqual(['glob'])
     settingsSave(ctx, plugin, { ...globalRules, autoTune: true })
     expect(await visible()).toEqual(['read'])
+    const loaded = await executeTool(ctx, agent, 'tool_search', { tool_names: ['write'] })
+    expect(loaded).toMatchObject({ isError: false, value: { matches: [{ name: 'write', status: 'loaded' }] } })
+    settingsSave(ctx, plugin, { ...globalRules, autoTune: true, autoTuneTopN: 3 })
+    expect(await offered(ctx, agent)).toContain('write')
     settingsSave(ctx, plugin, { ...globalRules, autoTune: false })
     expect(await visible()).toEqual(['glob'])
+    expect(await offered(ctx, agent)).not.toContain('write')
     expect(await readProjectOverride(cwd, home)).toEqual(saved)
+  })
+
+  it('discards a pending scan when auto-tuning is switched off and scans again when re-enabled', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'lazy-tools-scan-'))
+    tempDirs.push(home)
+    const cwd = join(home, 'project')
+    const saved = { defer: ['read'], noDefer: ['glob'], tunedAt: 1 }
+    await writeProjectOverride(cwd, saved, home)
+    const started = Promise.withResolvers<void>()
+    const resumeScan = Promise.withResolvers<void>()
+    const events: SessionEvent[] = [{
+      type: 'tool/call', seq: 0, time: Date.now(),
+      data: { turn: 1, step: 1, callId: 'first-read', name: 'read', arguments: '{}' },
+    }]
+    const tune = vi.spyOn(AutoTune, 'autoTune')
+    try {
+      const settings = { autoTuneMinSamples: 1 }
+      const { ctx, plugin, createAgent } = await harness(settings, { home, cwd }, context => {
+        context.provide('sessionQuery', {
+          async listSessions() {
+            started.resolve()
+            await resumeScan.promise
+            return [{ header: { cwd, id: 'fixture' } }]
+          },
+          async readSession() { return { events } },
+        } as unknown as Context['sessionQuery'])
+      })
+      await createAgent()
+      await started.promise
+      settingsSave(ctx, plugin, { ...settings, autoTune: false })
+      resumeScan.resolve()
+      await tune.mock.results[0].value
+      expect(await readProjectOverride(cwd, home)).toEqual(saved)
+
+      settingsSave(ctx, plugin, { ...settings, autoTune: true })
+      expect(tune).toHaveBeenCalledTimes(2)
+      await tune.mock.results[1].value
+      expect(await readProjectOverride(cwd, home)).toMatchObject({ noDefer: ['read'], sampleCalls: 1 })
+    } finally {
+      resumeScan.resolve()
+      tune.mockRestore()
+    }
   })
 
 it('round-trips a save through the settings plane into the model-facing list', async () => {

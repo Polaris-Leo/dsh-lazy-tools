@@ -55,6 +55,8 @@ export interface AutoTuneOptions {
   readonly home?: string
   /** Clock override, so the once-a-day rule is testable. */
   readonly now?: number
+  /** Cancels an in-progress ranking before its commit. */
+  readonly signal?: AbortSignal
 }
 
 /** Resolve auto-tune options from the raw plugin config. */
@@ -173,39 +175,32 @@ export async function mine(
  * @returns the outcome, for logging and tests.
  */
 export async function autoTune(ctx: Context, cwd: string, options: AutoTuneOptions): Promise<AutoTuneOutcome> {
-  if (!options.enabled) return { kind: 'skipped', reason: 'disabled by configuration' }
+  const disabled = { kind: 'skipped', reason: 'disabled by configuration' } as const
+  if (!options.enabled || options.signal?.aborted) return disabled
   if (cwd.length === 0) return { kind: 'skipped', reason: 'the session has no working directory' }
 
   const now = options.now ?? Date.now()
   const existing = await readProjectOverride(cwd, options.home)
+  if (options.signal?.aborted) return disabled
   if (!needsRefresh(existing, now)) {
     return { kind: 'throttled', tunedAt: existing?.tunedAt ?? now }
   }
 
   const ranking = await mine(ctx, cwd, options)
+  if (options.signal?.aborted) return disabled
   if (ranking === undefined || ranking.ranked.length === 0) return { kind: 'no-history' }
   if (!isTrustworthy(ranking, options.minSamples)) return { kind: 'insufficient-sample', ranking }
 
   const tuned = tuneConfig(ranking, options.topN)
-  if (isAlreadyTuned(existing, tuned)) {
-    // The ranking is unchanged, but the day has turned: stamp the entry so the
-    // next same-day start skips its scan too.
-    await writeProjectOverride(cwd, {
-      defer: [...tuned.defer],
-      noDefer: [...tuned.noDefer],
-      tunedAt: now,
-      sampleCalls: ranking.totalCalls,
-      sessions: ranking.sessionsScanned,
-    }, options.home)
-    return { kind: 'unchanged', ranking }
-  }
-
+  // Even an unchanged ranking needs today's stamp to skip the next same-day scan.
   await writeProjectOverride(cwd, {
     defer: [...tuned.defer],
     noDefer: [...tuned.noDefer],
     tunedAt: now,
     sampleCalls: ranking.totalCalls,
     sessions: ranking.sessionsScanned,
-  }, options.home)
+  }, options.home, options.signal)
+  if (options.signal?.aborted) return disabled
+  if (isAlreadyTuned(existing, tuned)) return { kind: 'unchanged', ranking }
   return { kind: 'applied', ranking, top: tuned.top }
 }

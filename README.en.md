@@ -85,8 +85,8 @@ or OpenAI's deferred-tool input items.
 - 🗂️ **Global + per-project layers** — the global `defer`/`noDefer` you write
   applies to every project; auto-tuning records its result in a separate
   per-project store that overrides the global rules for that project only.
-  Precedence is **project override > global**, and the global configuration is
-  never rewritten by a scan.
+  A saved project ranking takes precedence only while auto-tuning is enabled.
+  Global settings stay as configured.
 
 ## Installation
 

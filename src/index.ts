@@ -183,8 +183,9 @@ interface AgentState {
   catalog: ToolSchema[]
   /** Catalog names still withheld from the model (patterns minus activations). */
   deferredNames: Set<string>
-  /** Names this agent activated; they stay offered across assemblies. */
+  /** Names this agent activated under the current defer rules. */
   readonly activated: Set<string>
+  activationPolicy?: string
   removePreExecute: (() => void) | undefined
   removeTools: (() => void)[]
   mask: DeferMask | undefined
@@ -229,11 +230,11 @@ export function apply(ctx: Context, config: LiveConfig): void {
     return applyDefaultPreset(configSnapshot(config))
   }
 
-  /** Resolve the configuration that applies to one agent's project. */
-  function configFor(agent: Agent): LazyToolsConfig {
+  /** Resolve the active project override, if auto-tuning is enabled. */
+  function projectConfigFor(agent: Agent): LazyToolsConfig | undefined {
     const cwd = agent.session?.header.cwd
-    if (cwd === undefined || !config.autoTune.get()) return globalConfig()
-    return projectConfigs.get(cwd) ?? globalConfig()
+    if (cwd === undefined || !config.autoTune.get()) return undefined
+    return projectConfigs.get(cwd)
   }
 
   /**
@@ -270,10 +271,18 @@ export function apply(ctx: Context, config: LiveConfig): void {
    * Projects already tuned by this process. Auto-tuning runs at most once per
    * project: the first session that reports a working directory supplies the
    * project, and later sessions — including a `cwd` change — are not re-mined.
-   * The promise is memoized before it settles so concurrent first sessions
-   * cannot both start a scan.
+   * Keep pending scans so the live switch can cancel them, and keep completed
+   * entries to avoid scanning the same project again in this process.
    */
-  const tunedProjects = new Map<string, Promise<void>>()
+  const tunedProjects = new Map<string, { controller: AbortController; pending: boolean }>()
+
+  function cancelPendingTuning(): void {
+    for (const [cwd, attempt] of tunedProjects) {
+      if (!attempt.pending) continue
+      tunedProjects.delete(cwd)
+      attempt.controller.abort()
+    }
+  }
 
   /**
    * Mine one project's history and persist the resulting per-project override.
@@ -288,16 +297,20 @@ export function apply(ctx: Context, config: LiveConfig): void {
     if (existing !== undefined) return
     // Resolve the window/top-N policy once per scan: a settings edit mid-scan
     // should not give one project's ranking two different bounds.
-    const options = resolveAutoTuneOptions(configSnapshot(config), home)
-    const run = (async (): Promise<void> => {
+    const controller = new AbortController()
+    const attempt = { controller, pending: true }
+    tunedProjects.set(cwd, attempt)
+    const { signal } = controller
+    const options = { ...resolveAutoTuneOptions(configSnapshot(config), home), signal }
+    void (async () => {
       try {
         const outcome = await autoTune(ctx, cwd, options)
         ctx.logger.info(describeOutcome(outcome, options.topN))
-        if (outcome.kind !== 'applied') return
+        if (signal.aborted || !config.autoTune.get() || outcome.kind !== 'applied') return
         // Re-read so the override this scan just wrote takes effect without a
         // restart, and re-rank every agent already sitting in this project.
         const override = await readProjectOverride(cwd, home)
-        if (override === undefined) return
+        if (signal.aborted || !config.autoTune.get() || override === undefined) return
         projectConfigs.set(cwd, applyProjectOverride(globalConfig(), override))
         for (const state of states.values()) {
           if (state.agent.session?.header.cwd !== cwd) continue
@@ -309,9 +322,10 @@ export function apply(ctx: Context, config: LiveConfig): void {
         }
       } catch (error: unknown) {
         ctx.logger.warn(`lazy-tools: auto-tune failed (${errorMessage(error)}); keeping the current configuration`)
+      } finally {
+        attempt.pending = false
       }
     })()
-    tunedProjects.set(cwd, run)
   }
 
   /** Start auto-tuning for one agent's project, once per project. */
@@ -346,19 +360,26 @@ export function apply(ctx: Context, config: LiveConfig): void {
       const read = () => readCatalog(ctx.tools, state.agent)
       const { definitions, inherited } = state.mask === undefined ? read() : state.mask.without(read)
       const catalog = definitions.map((definition) => projectToolSchema(definition, false))
+      const project = projectConfigFor(state.agent)
+      const rules = project ?? globalConfig()
+      const activationPolicy = JSON.stringify([project !== undefined, rules.defer, rules.noDefer])
+      const keepActivations = activationPolicy === state.activationPolicy
       const deferred = new Set<string>()
       // Chat and other allowlisted roots can exclude discovery on purpose.
       if (catalog.some(({ name }) => name === TOOL_SEARCH_NAME)) {
-        const { deferNames } = resolveDeferConfig(catalog.map(({ name }) => name), configFor(state.agent))
+        const { deferNames } = resolveDeferConfig(catalog.map(({ name }) => name), rules)
         for (const { name, guidance } of definitions) {
           // MCP loader names may be hashed. Their guidance section identifies them.
           const isMcpLoader = /^mcp:.+:tools$/.test(guidance?.section ?? '')
-          if (deferNames.has(name) && !state.activated.has(name) && inherited.has(name) && !isMcpLoader) {
+          if (deferNames.has(name) && inherited.has(name) && !isMcpLoader
+            && (!keepActivations || !state.activated.has(name))) {
             deferred.add(name)
           }
         }
       }
       replaceMask(state, deferred)
+      if (!keepActivations) state.activated.clear()
+      state.activationPolicy = activationPolicy
       state.catalog = catalog
       state.refreshPending = false
     } finally {
@@ -489,6 +510,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
   // `volatile-update` carries only the paths whose value actually moved, so a
   // no-op save does not churn the catalog.
   ctx.on('loader/volatile-update', () => {
+    if (!config.autoTune.get()) cancelPendingTuning()
     if (muting > 0) return
     for (const state of states.values()) {
       try {
@@ -504,6 +526,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
     tuneForAgent(agent)
   }
   ctx.effect(() => () => {
+    cancelPendingTuning()
     for (const agent of states.keys()) uninstall(agent)
   }, 'lazy-tools: per-agent registrations')
 }
