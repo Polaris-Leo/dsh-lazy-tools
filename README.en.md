@@ -20,8 +20,7 @@ the model's context until they are actually needed.
 ---
 
 > This project is a community fork of [studyzy/dsh-lazy-tools](https://github.com/studyzy/dsh-lazy-tools),
-> maintained by Polaris-Leo and published as **`@nakiripolaris/dsh-lazy-tools`**
-> since `0.3.0`, with release archives distributed through GitHub Releases. The
+> maintained by Polaris-Leo and published on npm as **`@nakiripolaris/dsh-lazy-tools`**. The
 > original design and copyright remain with the upstream author; see
 > [LICENSE](LICENSE).
 
@@ -51,7 +50,7 @@ restrictions.
 
 This is a **pure exposure-control layer**:
 
-- It does **not** own or implement any tools.
+- The host or plugin that registers a deferred tool remains responsible for its definition and execution.
 - Deferred tools are ordinary registry tools (host composition, agent preset,
   third-party/MCP tools); this plugin only observes their `name` /
   `description` / `parameters` in the agent’s registry for discovery.
@@ -96,13 +95,11 @@ CI tests tool hiding and activation in native and PTC modes against rc.1
 through rc.4. Test fixtures simulate a Chat-style allowlist and the registration
 of an MCP-style loader and its agent-scoped tools.
 
-Download `nakiripolaris-dsh-lazy-tools-0.3.0.tgz` from
-[GitHub Releases](https://github.com/Polaris-Leo/dsh-lazy-tools/releases/tag/v0.3.0)
-for DSH 0.3.0-rc.3. Build the current source below to use the wider range.
-Use the profile name that matches your installation:
+Install from [npm](https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools).
+Use the profile name that matches your installation.
 
 ```bash
-dsh plugin --profile web add ./nakiripolaris-dsh-lazy-tools-0.3.0.tgz
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.3.2
 ```
 
 Build and link the plugin from your local checkout:
@@ -163,6 +160,7 @@ CodeBuddy-style syntax:
 | `autoTuneWindowDays` | `number` | `30` | Length of the history window in days. |
 | `autoTuneTopN` | `number` | `20` | How many of the most-used tools stay active. |
 | `autoTuneMinSamples` | `number` | `200` | In-window calls required before the configuration may be rewritten. |
+| `skillCatalogLimit` | nonnegative integer | `0` | Maximum entries in the compact skill catalog. `0` keeps the DSH catalog. |
 
 Modifiers are case-insensitive (`defer(bash)` ≡ `Defer(bash)`). Precedence
 (highest first): `noDefer` > `defer`.
@@ -170,6 +168,19 @@ Modifiers are case-insensitive (`defer(bash)` ≡ `Defer(bash)`). Precedence
 > **Want to switch deferring off entirely?** Write `defer: []`. No separate switch
 > is needed — an empty list already says "defer nothing", and a second boolean
 > could only ever contradict it.
+
+### On-demand skill discovery
+
+For profiles with many skills, set `skillCatalogLimit: 4` in the `lazy-tools`
+config and restart the profile. The catalog shows the first four entries in DSH
+order, with descriptions capped at 120 characters. The model can use
+`skill_search` to find up to five matching model-invocable skills in the session,
+then use the native `skill` tool to load the instructions. Users can still invoke
+a skill with `/name`. The DSH catalog is used when either tool is unavailable in
+the current scope or DSH reports incomplete skill discovery.
+
+Set this option in `cordis.patch.yml`. Use fresh sessions to compare input sizes,
+since existing catalogs remain in session history.
 
 ### Configuring it in the UI
 

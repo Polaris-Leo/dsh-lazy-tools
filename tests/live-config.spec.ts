@@ -72,7 +72,7 @@ function settingsSave(ctx: Context, plugin: Fiber, next: Config): void {
   const refs = ((plugin as any)._effectiveConfig ?? plugin.config) as unknown as LiveRefs
   for (const [key, ref] of Object.entries(refs)) {
     const source = candidate[key as keyof LiveRefs]
-    if (source === undefined) continue
+    if (typeof source?.get !== 'function') continue
     ;(ref as Record<symbol, (value: unknown) => void>)[VOLATILE_WRITE](source.get())
   }
   ctx.fiber.ctx.emit(ctx.fiber, 'loader/volatile-update', [])

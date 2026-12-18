@@ -5,11 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.2] - 2026-12-18
 
+- Add an opt-in compact skill catalog with `skill_search` for on-demand
+  discovery. Keep DSH's native skill loading and `/name` invocation.
 - Render the `autoTune` ("Tune from session history") setting as a host-style
   toggle switch instead of a `true`/`false` text field, preserving its staged
   save, reset, read-only, and accessibility behavior.
+
+## [0.3.1] - 2026-12-18
+
 - Expand DSH compatibility to `>=0.3.0-rc.1 <0.4.0-0` and add integration
   checks against rc.1, rc.2, and rc.4 alongside the locked rc.3 checks.
 
@@ -211,7 +216,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `defer_execute_tool`, the `tools/pre-execute` guard, and the
   `Defer(...)` / `NoDefer(...)` / `deferToolLoading` configuration surface.
 
-[Unreleased]: https://github.com/Polaris-Leo/dsh-lazy-tools/compare/v0.3.0...HEAD
+[0.3.2]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.2
+[0.3.1]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.1
 [0.3.0]: https://github.com/Polaris-Leo/dsh-lazy-tools/releases/tag/v0.3.0
 [0.1.1]: https://github.com/studyzy/dsh-lazy-tools/releases/tag/v0.1.1
 [0.1.0]: https://github.com/studyzy/dsh-lazy-tools/releases/tag/v0.1.0

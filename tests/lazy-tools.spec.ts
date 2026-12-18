@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Fiber } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { LlmAdapter, createUserMessage, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, createUserMessage, type GenerateOptions, type StreamChunk, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
 import { SessionId, type JsonValue } from '@deepseek-ai/dsh-session'
 import { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
@@ -56,6 +56,126 @@ async function offered(ctx: Context, agent: Agent): Promise<string[]> {
   const assembly = await ctx.systemPrompt.assemble({ scope: agent })
   return assembly.tools.map(schema => schema.name).sort()
 }
+
+describe('compact skill catalog', () => {
+  it('keeps catalog data and text aligned, without repeating the preview or replacing explicit skill instructions', async () => {
+    const { ctx } = await harness({ skillCatalogLimit: 1 })
+    const unregisterSkill = ctx.tools.register(fixture('skill', 'Load a skill by name'))
+    let entries = [
+      { name: 'formatting', description: 'Lint and format code. '.repeat(15) },
+      { name: 'issue-triage', description: 'Prioritize incoming reports.' },
+      ...Array.from({ length: 6 }, (_, i) => ({ name: `team-blue-extra-${i}`, description: 'Team Blue' })),
+      { name: 'Team-Blue', description: 'Exact match' },
+    ]
+    let emitCatalog = true
+    const explicit = createUserMessage({
+      source: { kind: 'skill-invocation' } as unknown as UserMessage['source'],
+      content: [{ type: 'text', text: '<skill_content>Explicit skill body</skill_content>' }],
+    })
+    const agent = await createAgent(ctx, 'skill-catalog')
+    const steps: ToolStep[] = []
+    ctx.on('system-prompt/assemble', (_assembly, { toolStep }, next) => {
+      if (toolStep?.agent === agent) steps.push(toolStep)
+      return next()
+    })
+    ctx.on('agent/pre-step', async (_step, next) => {
+      const decision = await next()
+      if (decision.kind === 'reject') return decision
+      const catalog = createUserMessage({
+        source: { kind: 'skill-catalog', form: 'catalog', entries, update: true } as unknown as UserMessage['source'],
+        content: [{ type: 'text', text: entries.map(entry => entry.description).join('\n') }],
+      })
+      const direct = decision.messages.some(message => message.content.some(block => block.type === 'text' && block.text === '/issue-triage'))
+      return { ...decision, messages: [...decision.messages, ...(emitCatalog ? [catalog] : []), ...(direct ? [explicit] : [])] }
+    })
+    ctx.llm.registerAdapter(['mock'], new class extends LlmAdapter {
+      async *stream(): AsyncIterable<StreamChunk> { yield { type: 'finish', reason: { kind: 'stop' } } }
+    }())
+
+    const send = async (text: string) => {
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await agent.whenIdle()
+    }
+    const catalogs = async () => (await agent.session.readEvents()).flatMap(event =>
+      event.type === 'user/message' && String(event.data.source.kind) === 'skill-catalog' ? [event.data] : [])
+
+    await send('go')
+    expect(await offered(ctx, agent)).toContain('skill_search')
+    const [catalog] = await catalogs()
+    expect(catalog.source).toMatchObject({ entries: [{ name: 'formatting' }], lazyToolsPreview: true })
+    expect(catalog.content).toEqual([{ type: 'text', text: expect.stringContaining('skill_search') }])
+    expect(JSON.stringify(catalog.content)).not.toContain('issue-triage')
+    const search = await execute(ctx, agent, 'skill_search', { query: 'issue-triage' })
+    expect(search.isError ? undefined : search.value).toContain('issue-triage')
+    const match = await executeTool(ctx, agent, 'skill_search', { query: 'team-blue' }, signal, steps[0])
+    expect(match.isError ? undefined : match.value).toBe('- Team-Blue: Exact match')
+    expect((await execute(ctx, agent, 'skill', {})).isError).toBe(false)
+
+    emitCatalog = false
+    await send('/issue-triage')
+    expect(await catalogs()).toHaveLength(1)
+    expect((await agent.session.readEvents()).some(event => event.type === 'user/message' && event.data.id === explicit.id)).toBe(true)
+    const retained = await executeTool(ctx, agent, 'skill_search', { query: 'issue-triage' }, signal, steps.at(-1))
+    expect(retained.isError ? undefined : retained.value).toContain('issue-triage')
+
+    emitCatalog = true
+    entries = [entries[0], { name: 'different', description: 'Replacement' }]
+    const reads = vi.spyOn(agent.session, 'readEvents')
+    await send('changed')
+    expect(reads).not.toHaveBeenCalled()
+    reads.mockRestore()
+    expect(await catalogs()).toHaveLength(1)
+    const removed = await execute(ctx, agent, 'skill_search', { query: 'issue-triage' })
+    expect(removed.isError ? undefined : removed.value).toMatch(/^No matching skills/)
+    const olderStep = await executeTool(ctx, agent, 'skill_search', { query: 'issue-triage' }, signal, steps[0])
+    expect(olderStep.isError ? undefined : olderStep.value).toContain('issue-triage')
+
+    const published = (await agent.session.readEvents()).find(event => event.type === 'user/message' && event.data.id === catalog.id)!
+    agent.session.append('user/message', createUserMessage({
+      source: { kind: 'user' }, content: [{ type: 'text', text: 'Replacement for preview' }],
+    }), { surfaceOp: { op: 'replace', startSeq: published.seq, endSeq: published.seq }, sourceEventSeqs: [published.seq] })
+    await send('after surface change')
+    expect(await catalogs()).toHaveLength(2)
+
+    unregisterSkill()
+    await send('loader unavailable')
+    expect((await catalogs()).at(-1)?.source).not.toHaveProperty('lazyToolsPreview')
+    const unavailable = await execute(ctx, agent, 'skill_search', { query: 'different' })
+    expect(unavailable.isError ? undefined : unavailable.value).toMatch(/^No matching skills/)
+  })
+
+  it('keeps the host catalog if the loader disappears during a cold history read', async () => {
+    const { ctx } = await harness({ skillCatalogLimit: 1 })
+    const unregisterSkill = ctx.tools.register(fixture('skill', 'Load a skill by name'))
+    const agent = await createAgent(ctx, 'skill-loader-removed')
+    const entries = [{ name: 'one', description: 'First' }, { name: 'two', description: 'Second' }]
+    const catalog = createUserMessage({
+      source: { kind: 'skill-catalog', form: 'catalog', entries } as unknown as UserMessage['source'],
+      content: [{ type: 'text', text: 'full host catalog' }],
+    })
+    ctx.on('agent/pre-step', async (_step, next) => {
+      const decision = await next()
+      return decision.kind === 'enter' ? { ...decision, messages: [...decision.messages, catalog] } : decision
+    })
+    ctx.llm.registerAdapter(['mock'], new class extends LlmAdapter {
+      async *stream(): AsyncIterable<StreamChunk> { yield { type: 'finish', reason: { kind: 'stop' } } }
+    }())
+    const original = agent.session.readEvents.bind(agent.session)
+    const reads = vi.spyOn(agent.session, 'readEvents').mockImplementationOnce(async (...args) => {
+      const events = await original(...args)
+      unregisterSkill()
+      return events
+    })
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'go' }] }))
+    await agent.whenIdle()
+    expect(reads).toHaveBeenCalledTimes(1)
+    reads.mockRestore()
+    const admitted = (await agent.session.readEvents()).find(event => event.type === 'user/message' && event.data.id === catalog.id)
+    expect(admitted).toBeDefined()
+    const result = await execute(ctx, agent, 'skill_search', { query: 'two' })
+    expect(result.isError ? undefined : result.value).toMatch(/^No matching skills/)
+  })
+})
 
 /**
  * Mount a stand-in for the Web/Desktop agent-preset plane: a scope that OWNS
