@@ -49,9 +49,12 @@ function loadBundle(): ClientFace {
     const primitives = {
       SettingsForm: (props: Record<string, unknown>) => props,
       SettingsValueField: (props: Record<string, unknown>) => props,
+      Switch: (props: Record<string, unknown>) => props,
+      Tag: (props: Record<string, unknown>) => props,
     }
     return factory((spec: string) => {
       if (spec === PRIMITIVES) return primitives
+      if (spec === 'react') return { createElement: () => ({}) }
       throw new Error(`bundle requested unexpected external "${spec}"`)
     })
   } finally {

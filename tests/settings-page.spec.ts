@@ -35,6 +35,7 @@ function stubForm(options: {
   writable?: boolean
   status?: string
   accept?: boolean
+  mutate?: (ops: readonly ConfigOp[], revision?: number) => Promise<boolean>
 } = {}): { form: ConfigForm; writes: RecordedWrite[] } {
   const writes: RecordedWrite[] = []
   const form = {
@@ -49,7 +50,7 @@ function stubForm(options: {
     subscribe: () => () => {},
     mutate: async (ops: readonly ConfigOp[], revision?: number) => {
       writes.push({ ops, revision })
-      return options.accept ?? true
+      return options.mutate === undefined ? options.accept ?? true : await options.mutate(ops, revision)
     },
   }
   return { form: form as unknown as ConfigForm, writes }
@@ -221,12 +222,51 @@ interface RenderedField {
   disabled: boolean
 }
 
+/** One switch the page drew, as recorded from the primitives seam. */
+interface RenderedSwitch {
+  label: string
+  checked: boolean
+  disabled: boolean
+  describedBy?: string
+  onChange(next: boolean): void
+}
+
+/** A node created through the test React stub. */
+interface ElementNode {
+  type: unknown
+  props: Record<string, unknown>
+}
+
+/**
+ * Flatten the created-element tree so tests can inspect non-primitive markup.
+ * @param node - a created element, a children array, or a text value.
+ * @returns every element node in document order.
+ */
+function elementNodes(node: unknown): ElementNode[] {
+  const found: ElementNode[] = []
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item)
+      return
+    }
+    if (typeof value !== 'object' || value === null) return
+    const candidate = value as Partial<ElementNode>
+    if (!('type' in candidate) || !('props' in candidate)) return
+    const props = candidate.props
+    if (typeof props !== 'object' || props === null) return
+    found.push({ type: candidate.type, props })
+    visit(props['children'])
+  }
+  visit(node)
+  return found
+}
+
 /**
  * Render the page over a controller bound to a stub form.
  *
- * The shared primitives are swapped for recorders through the page's own seam,
- * so this observes exactly what would be drawn: which controls, with which
- * staged text, and which are marked overridden.
+ * The shared primitives are swapped for deterministic stand-ins through the
+ * page's own seam, so this observes exactly what would be drawn: which
+ * controls, with which staged text, and which are marked overridden.
  *
  * The Plugins page calls a `plugins.item` entry twice, so the harness renders
  * the `page` view by default — that is the render that draws the form — and
@@ -235,17 +275,23 @@ interface RenderedField {
  * slot component is cast at the registration site and returns `unknown`.
  * @param options - the namespace state to serve.
  * @param view - which half of the page to render; defaults to the form.
+ * @param beforeRender - optional interaction with the face before the render.
  * @returns the rendered controls, the form state, and what the entry returned.
  */
 function renderPage(
   options: Parameters<typeof stubForm>[0] = {},
   view: 'summary' | 'page' = 'page',
+  beforeRender?: (face: ReturnType<LazyToolsController['inject']>) => void,
 ): {
   fields: RenderedField[]
+  switches: RenderedSwitch[]
+  tags: string[]
   state: Record<string, unknown>
   rendered: unknown
+  face: ReturnType<LazyToolsController['inject']>
+  writes: RecordedWrite[]
 } {
-  const { form } = stubForm(options)
+  const { form, writes } = stubForm(options)
   const page = new LazyToolsController(form)
   const face = page.inject()
   const fields: RenderedField[] = []
@@ -265,6 +311,10 @@ function renderPage(
     })
     return props.id
   }
+  const SwitchControl = (props: Parameters<typeof primitives.Switch>[0]) => `switch:${props.label}`
+  const Badge = (props: Parameters<typeof primitives.Tag>[0]) => `tag:${String(props.children)}`
+  primitives.Switch = SwitchControl
+  primitives.Tag = Badge
   const props = {
     view,
     t: (key: string) => key,
@@ -274,25 +324,41 @@ function renderPage(
     save: face.save,
     discard: face.discard,
   }
+  beforeRender?.(face)
   const rendered = LazyToolsCard(props)
-  page.dispose()
-  return { fields, state, rendered }
+  const nodes = elementNodes(rendered)
+  const switches: RenderedSwitch[] = nodes
+    .filter((node) => node.type === SwitchControl)
+    .map((node) => ({
+      label: String(node.props['label']),
+      checked: node.props['checked'] === true,
+      disabled: node.props['disabled'] === true,
+      ...typeof node.props['describedBy'] === 'string'
+        ? { describedBy: node.props['describedBy'] } : {},
+      onChange: node.props['onChange'] as (next: boolean) => void,
+    }))
+  const tags = nodes
+    .filter((node) => node.type === Badge)
+    .map((node) => String(node.props['children']))
+  return { fields, switches, tags, state, rendered, face, writes }
 }
 
 describe('rendered page', () => {
   it('draws one control per configurable field, in a stable order', () => {
-    const { fields } = renderPage({
+    const { fields, switches } = renderPage({
       value: { defer: ['Defer(*)'], noDefer: ['bash'], autoTune: true },
       user: { defer: ['Defer(*)'] },
     })
     expect(fields.map((f) => f.label)).toEqual([
       'defer',
       'noDefer',
-      'autoTune',
       'windowDays',
       'topN',
       'minSamples',
     ])
+    expect(switches.map((field) => field.label)).toEqual(['autoTune'])
+    expect(fields).toHaveLength(5)
+    expect(fields.length + switches.length).toBe(6)
   })
 
   it('renders list fields one entry per line and numbers as numeric controls', () => {
@@ -314,15 +380,17 @@ describe('rendered page', () => {
       'minSamples',
     ])
     expect(byLabel.get('defer')?.numeric).toBe(false)
+    expect(byLabel.has('autoTune')).toBe(false)
   })
 
   it('marks only the fields the user layer carries as overridden', () => {
-    const { fields } = renderPage({
+    const { fields, tags } = renderPage({
       value: { defer: ['glob'], autoTune: false },
       user: { autoTune: false },
     })
     const overridden = fields.filter((f) => f.overridden).map((f) => f.label)
-    expect(overridden).toEqual(['autoTune'])
+    expect(overridden).toEqual([])
+    expect(tags).toEqual(['overridden'])
   })
 
   it('shows the shipped preset when the namespace is unconfigured', () => {
@@ -352,17 +420,129 @@ describe('rendered page', () => {
     // Getting the branches the wrong way round is silent — the registration
     // casts the component — so both directions are asserted.
     const page = renderPage({})
-    expect(page.fields).toHaveLength(6)
+    expect(page.fields).toHaveLength(5)
+    expect(page.switches).toHaveLength(1)
 
     const summary = renderPage({}, 'summary')
     expect(summary.fields).toHaveLength(0)
+    expect(summary.switches).toHaveLength(0)
     expect(summary.rendered).toBe('description')
   })
 
   it('disables every control on a read-only deployment', () => {
-    const { fields, state } = renderPage({ writable: false })
+    const { fields, switches, state, rendered } = renderPage({
+      writable: false,
+      value: { autoTune: false },
+      user: { autoTune: false },
+    })
     expect(state.writable).toBe(false)
-    expect(fields).toHaveLength(6)
+    expect(fields).toHaveLength(5)
+    expect(switches).toHaveLength(1)
     expect(fields.every((f) => f.disabled)).toBe(true)
+    expect(switches.every((f) => f.disabled)).toBe(true)
+    const reset = elementNodes(rendered).find((node) => node.type === 'button' && node.props['children'] === 'reset')
+    expect(reset?.props['disabled']).toBe(true)
+  })
+
+  it('locks the switch and reset while a save is in flight', async () => {
+    let finish!: (accepted: boolean) => void
+    const pending = new Promise<boolean>((resolve) => { finish = resolve })
+    const { switches, rendered, face } = renderPage({
+      value: { autoTune: true },
+      user: { autoTune: true },
+      mutate: async () => pending,
+    }, 'page', (face) => {
+      face.edit('autoTune', 'false')
+      face.save()
+    })
+
+    expect(face.hooks.lazyTools.getSnapshot()).toMatchObject({ saving: true, writable: true })
+    expect(switches).toHaveLength(1)
+    expect(switches[0]?.disabled).toBe(true)
+    const reset = elementNodes(rendered).find((node) => node.type === 'button' && node.props['children'] === 'reset')
+    expect(reset?.props['disabled']).toBe(true)
+
+    finish(true)
+    await vi.waitFor(() => { expect(face.hooks.lazyTools.getSnapshot().saving).toBe(false) })
+    expect(face.hooks.lazyTools.getSnapshot().dirty).toBe(false)
+  })
+
+  it('renders autoTune as a checked switch instead of a text field', () => {
+    const { fields, switches, rendered } = renderPage({
+      value: { autoTune: false },
+      user: { autoTune: false },
+    })
+    expect(fields.map((field) => field.label)).not.toContain('autoTune')
+    expect(switches).toHaveLength(1)
+    const toggle = switches[0]!
+    expect(toggle.label).toBe('autoTune')
+    expect(toggle.checked).toBe(false)
+    expect(toggle.describedBy).toBe('plugin-config-lazy-tools-autoTune-hint')
+
+    const nodes = elementNodes(rendered)
+    expect(nodes.find((node) => node.type === 'span' && node.props['children'] === 'autoTune')).toBeDefined()
+    expect(nodes.find((node) => node.type === 'p' && node.props['id'] === 'plugin-config-lazy-tools-autoTune-hint')
+      ?.props['children']).toBe('autoTuneHint')
+  })
+
+  it('stages a switch change through the boolean field channel', () => {
+    const { switches, face } = renderPage({ value: { autoTune: true } })
+    const toggle = switches[0]!
+    expect(toggle.checked).toBe(true)
+
+    toggle.onChange(false)
+    expect(face.hooks.lazyTools.getSnapshot().autoTune).toMatchObject({
+      text: 'false',
+      overridden: true,
+      invalid: false,
+    })
+    expect(face.hooks.lazyTools.getSnapshot().dirty).toBe(true)
+
+    face.discard()
+    expect(face.hooks.lazyTools.getSnapshot().autoTune.text).toBe('true')
+  })
+
+  it('writes a switch change and its reset through the shared staged form', async () => {
+    const { switches, face, writes } = renderPage({
+      value: { autoTune: true },
+      user: { autoTune: true },
+    })
+    switches[0]!.onChange(false)
+    face.save()
+    await vi.waitFor(() => { expect(writes).toHaveLength(1) })
+    await vi.waitFor(() => { expect(face.hooks.lazyTools.getSnapshot().saving).toBe(false) })
+    expect(writes[0]).toEqual({
+      ops: [{ op: 'set', path: ['autoTune'], value: false }],
+      revision: 4,
+    })
+
+    face.resetField('autoTune')
+    face.save()
+    await vi.waitFor(() => { expect(writes).toHaveLength(2) })
+    await vi.waitFor(() => { expect(face.hooks.lazyTools.getSnapshot().saving).toBe(false) })
+    expect(writes[1]).toEqual({
+      ops: [{ op: 'unset', path: ['autoTune'] }],
+      revision: 4,
+    })
+  })
+
+  it('offers reset only when the switch is overridden', () => {
+    const inherited = renderPage({ value: { autoTune: true } })
+    expect(elementNodes(inherited.rendered).some((node) => node.type === 'button')).toBe(false)
+
+    const overridden = renderPage({
+      value: { autoTune: true },
+      user: { autoTune: true },
+      base: { autoTune: false },
+    })
+    const reset = elementNodes(overridden.rendered)
+      .find((node) => node.type === 'button' && node.props['children'] === 'reset')
+    expect(reset?.props['disabled']).toBe(false)
+    const onClick = reset?.props['onClick']
+    expect(typeof onClick).toBe('function')
+    if (typeof onClick === 'function') onClick()
+    const afterReset = overridden.face.hooks.lazyTools.getSnapshot()
+    expect(afterReset.autoTune).toMatchObject({ text: 'false', overridden: false })
+    expect(afterReset.dirty).toBe(true)
   })
 })

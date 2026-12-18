@@ -44,5 +44,20 @@ export interface SettingsFormProps {
   children: unknown
 }
 
+export interface SwitchProps {
+  checked: boolean
+  onChange(next: boolean): void
+  label: string
+  disabled?: boolean
+  describedBy?: string
+}
+
+export interface TagProps {
+  tone?: 'outline' | 'solid' | 'neutral' | 'quiet' | 'success' | 'info' | 'warning' | 'danger'
+  children?: unknown
+}
+
 export function SettingsValueField(props: SettingsValueFieldProps): unknown
 export function SettingsForm(props: SettingsFormProps): unknown
+export function Switch(props: SwitchProps): unknown
+export function Tag(props: TagProps): unknown

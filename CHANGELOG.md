@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Render the `autoTune` ("Tune from session history") setting as a host-style
+  toggle switch instead of a `true`/`false` text field, preserving its staged
+  save, reset, read-only, and accessibility behavior.
 - Expand DSH compatibility to `>=0.3.0-rc.1 <0.4.0-0` and add integration
   checks against rc.1, rc.2, and rc.4 alongside the locked rc.3 checks.
 

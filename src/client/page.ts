@@ -7,14 +7,18 @@
  * control, staged edits, the read-only and unavailable notices — rather than
  * inventing its own chrome.
  *
- * Both `SettingsForm` and the field controls come from the shared primitives
- * package, imported as a bundle external. That is deliberate: reusing them is
- * what keeps this page's save semantics, conflict handling, and reset behavior
- * identical to the pages the installation already ships.
+ * `SettingsForm`, the value fields, the boolean `Switch`, and `Tag` come from
+ * the shared primitives package, imported as a bundle external. That is
+ * deliberate: reusing them is what keeps this page's save semantics, conflict
+ * handling, reset behavior, and switch appearance identical to the pages the
+ * installation already ships. The boolean row uses React's `createElement`
+ * (also a shell-supplied baseline external) to wrap the shared `Switch` with
+ * the same label, override, and hint frame as the other fields.
  * @module @nakiripolaris/dsh-lazy-tools/client/page
  */
 
-import { SettingsForm, SettingsValueField } from '@deepseek-ai/dsh-client-ui-primitives'
+import { createElement } from 'react'
+import { SettingsForm, SettingsValueField, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 
 import type { LazyToolsPageFace, LazyToolsProjection } from './controller.ts'
 
@@ -32,7 +36,118 @@ import type { LazyToolsPageFace, LazyToolsProjection } from './controller.ts'
  * renderer dependency through the slot declaration would leak test concerns into
  * the production registration.
  */
-export const primitives = { SettingsForm, SettingsValueField }
+export const primitives = { SettingsForm, SettingsValueField, Switch, Tag }
+
+/** Inline layout for the boolean row, using the same tokens and rhythm as the value fields. */
+const switchStyles = {
+  field: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '6px',
+    padding: '12px 0',
+    borderTop: '0.5px solid var(--dsw-alias-border-l2)',
+    borderBottom: '0.5px solid var(--dsw-alias-border-l2)',
+  },
+  head: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '8px',
+    minWidth: 0,
+  },
+  label: {
+    flex: '1 1 auto',
+    minWidth: 0,
+    fontSize: '13px',
+    fontWeight: 500,
+    lineHeight: 1.5,
+    color: 'var(--dsw-alias-label-primary)',
+  },
+  badges: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '8px',
+  },
+  reset: {
+    border: 'none',
+    background: 'none',
+    padding: 0,
+    font: 'inherit',
+    fontSize: '12px',
+    lineHeight: 1.5,
+    color: 'var(--dsw-alias-label-secondary)',
+  },
+  hint: {
+    margin: 0,
+    fontSize: '12px',
+    lineHeight: 1.5,
+    color: 'var(--dsw-alias-label-tertiary)',
+  },
+} as const
+
+/** Props for the boolean row this page renders with the host's Switch primitive. */
+interface SettingsSwitchFieldProps {
+  id: string
+  label: string
+  hint: string
+  text: string
+  overridden: boolean
+  overriddenLabel: string
+  resetLabel: string
+  disabled: boolean
+  onEdit(text: string): void
+  onReset(): void
+}
+
+/**
+ * Render a boolean setting as a host-styled toggle row.
+ *
+ * `SettingsValueField` only draws text inputs, so booleans need the shared
+ * `Switch` primitive and a small label/override/hint frame around it. The
+ * staged value still rides the controller's text channel (`'true'` / `'false'`),
+ * which keeps save, reset, and conflict semantics identical to every other field.
+ * @param props - the field's copy, its staged text, and its actions.
+ * @returns the labelled switch row.
+ */
+function SettingsSwitchField(props: SettingsSwitchFieldProps): unknown {
+  const { Switch: SwitchControl, Tag: Badge } = primitives
+  const { id, label, hint, text, overridden, overriddenLabel, resetLabel, disabled, onEdit, onReset } = props
+  const hintId = `${id}-hint`
+  const checked = text === 'true'
+  return createElement(
+    'div',
+    { style: switchStyles.field },
+    createElement(
+      'div',
+      { style: switchStyles.head },
+      createElement('span', { style: switchStyles.label }, label),
+      overridden
+        ? createElement(
+            'span',
+            { style: switchStyles.badges },
+            createElement(Badge, { tone: 'neutral' }, overriddenLabel),
+            createElement(
+              'button',
+              {
+                type: 'button',
+                disabled,
+                onClick: onReset,
+                style: { ...switchStyles.reset, cursor: disabled ? 'default' : 'pointer' },
+              },
+              resetLabel,
+            ),
+          )
+        : null,
+      createElement(SwitchControl, {
+        checked,
+        label,
+        disabled,
+        describedBy: hintId,
+        onChange: (next: boolean) => { onEdit(next ? 'true' : 'false') },
+      }),
+    ),
+    createElement('p', { id: hintId, style: switchStyles.hint }, hint),
+  )
+}
 
 /**
  * The plugin's configuration entry, as the Plugins page renders it.
@@ -53,7 +168,9 @@ export function LazyToolsCard(props: LazyToolsCardProps): unknown {
   // a store subscription there would be created and dropped for a string.
   if (props.view === 'summary') return t('description')
   const state = props.useLazyTools((snapshot) => snapshot)
-  const disabled = !state.writable
+  // The host Switch contract also locks controls while a write is in flight:
+  // an edit made during the save would be cleared when that save lands.
+  const disabled = !state.writable || state.saving
   const labels = {
     unavailable: t('unavailable'),
     readOnly: t('readOnly'),
@@ -61,11 +178,10 @@ export function LazyToolsCard(props: LazyToolsCardProps): unknown {
     save: t('save'),
     saving: t('saving'),
   }
-  /** Shared props every text field needs. */
+  /** Shared props every field needs. */
   const fieldProps = {
     overriddenLabel: t('overridden'),
     resetLabel: t('reset'),
-    invalidLabel: t('invalidNumber'),
     disabled,
   }
   const { SettingsForm, SettingsValueField } = primitives
@@ -79,6 +195,7 @@ export function LazyToolsCard(props: LazyToolsCardProps): unknown {
         id: 'plugin-config-lazy-tools-defer',
         label: t('defer'),
         hint: t('deferHint'),
+        invalidLabel: t('invalidNumber'),
         ...fieldProps,
         ...state.defer,
         onEdit: (text: string) => { props.edit('defer', text) },
@@ -88,12 +205,13 @@ export function LazyToolsCard(props: LazyToolsCardProps): unknown {
         id: 'plugin-config-lazy-tools-no-defer',
         label: t('noDefer'),
         hint: t('noDeferHint'),
+        invalidLabel: t('invalidNumber'),
         ...fieldProps,
         ...state.noDefer,
         onEdit: (text: string) => { props.edit('noDefer', text) },
         onReset: () => { props.resetField('noDefer') },
       }),
-      SettingsValueField({
+      SettingsSwitchField({
         id: 'plugin-config-lazy-tools-autoTune',
         label: t('autoTune'),
         hint: t('autoTuneHint'),
@@ -102,7 +220,7 @@ export function LazyToolsCard(props: LazyToolsCardProps): unknown {
         // Switches are staged through the same text channel as every other
         // field: the shared form model has one edit action, and the controller's
         // boolean spec is what gives 'true'/'false' their meaning here.
-        onEdit: () => { props.edit('autoTune', state.autoTune.text === 'true' ? 'false' : 'true') },
+        onEdit: (text: string) => { props.edit('autoTune', text) },
         onReset: () => { props.resetField('autoTune') },
       }),
       SettingsValueField({
@@ -110,6 +228,7 @@ export function LazyToolsCard(props: LazyToolsCardProps): unknown {
         label: t('windowDays'),
         hint: t('windowDaysHint'),
         numeric: true,
+        invalidLabel: t('invalidNumber'),
         ...fieldProps,
         ...state.autoTuneWindowDays,
         onEdit: (text: string) => { props.edit('autoTuneWindowDays', text) },
@@ -120,6 +239,7 @@ export function LazyToolsCard(props: LazyToolsCardProps): unknown {
         label: t('topN'),
         hint: t('topNHint'),
         numeric: true,
+        invalidLabel: t('invalidNumber'),
         ...fieldProps,
         ...state.autoTuneTopN,
         onEdit: (text: string) => { props.edit('autoTuneTopN', text) },
@@ -130,6 +250,7 @@ export function LazyToolsCard(props: LazyToolsCardProps): unknown {
         label: t('minSamples'),
         hint: t('minSamplesHint'),
         numeric: true,
+        invalidLabel: t('invalidNumber'),
         ...fieldProps,
         ...state.autoTuneMinSamples,
         onEdit: (text: string) => { props.edit('autoTuneMinSamples', text) },

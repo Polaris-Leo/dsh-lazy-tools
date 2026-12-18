@@ -14,7 +14,8 @@
     "strict": true,
     "skipLibCheck": true,
     "paths": {
-      "@deepseek-ai/dsh-client-ui-primitives": ["./src/client/types/dsh-client-ui-primitives/index.d.ts"]
+      "@deepseek-ai/dsh-client-ui-primitives": ["./src/client/types/dsh-client-ui-primitives/index.d.ts"],
+      "react": ["./src/client/types/react/index.d.ts"]
     }
   },
   "include": ["src"],

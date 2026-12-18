@@ -11,11 +11,12 @@ import { defineConfig } from 'vitest/config'
  * throwaway directory for every suite, so a missed injection can only ever
  * pollute a temporary path.
  *
- * The browser half imports `@deepseek-ai/dsh-client-ui-primitives`, which is a
- * *runtime* module the shell seeds into the browser's module table — this package
- * deliberately does not depend on it (see `src/client/types/`). The alias below
- * teaches Vite the same resolution `tsconfig.json` already declares, so the page
- * can be imported and rendered under test without installing the browser stack.
+ * The browser half imports `@deepseek-ai/dsh-client-ui-primitives` and React's
+ * `createElement`, both *runtime* modules the shell seeds into the browser's
+ * module table — this package deliberately does not depend on them (see
+ * `src/client/types/`). The aliases below teach Vite the same resolution
+ * `tsconfig.json` already declares, so the page can be imported and rendered
+ * under test without installing the browser stack.
  */
 export default defineConfig({
   resolve: {
@@ -23,6 +24,7 @@ export default defineConfig({
       '@deepseek-ai/dsh-client-ui-primitives': fileURLToPath(
         new URL('./src/client/types/dsh-client-ui-primitives/index.d.ts', import.meta.url),
       ),
+      'react': fileURLToPath(new URL('./tests/react-stub.ts', import.meta.url)),
     },
   },
   test: {
