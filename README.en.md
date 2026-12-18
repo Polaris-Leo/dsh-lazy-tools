@@ -92,8 +92,9 @@ or OpenAI's deferred-tool input items.
 ## Installation
 
 The current source supports **DeepSeek Harness `>=0.3.0-rc.1 <0.4.0-0`**.
-CI covers tool hiding, native and PTC activation, Chat allowlists, and MCP
-loading against rc.1 through rc.4.
+CI tests tool hiding and activation in native and PTC modes against rc.1
+through rc.4. Test fixtures simulate a Chat-style allowlist and the registration
+of an MCP-style loader and its agent-scoped tools.
 
 Download `nakiripolaris-dsh-lazy-tools-0.3.0.tgz` from
 [GitHub Releases](https://github.com/Polaris-Leo/dsh-lazy-tools/releases/tag/v0.3.0)

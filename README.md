@@ -79,7 +79,8 @@ Anthropic `tool_reference` 或 OpenAI 的 deferred-tool input items）。
 ## 安装
 
 当前源码支持 **DeepSeek Harness `>=0.3.0-rc.1 <0.4.0-0`**。持续集成在
-rc.1 至 rc.4 上验证工具隐藏、原生和 PTC 激活、Chat 白名单及 MCP 加载。
+rc.1 至 rc.4 上验证原生和 PTC 模式下的工具隐藏与激活。测试使用模拟用例覆盖
+类似 Chat 的工具白名单，以及类似 MCP 的加载器和 Agent 作用域工具注册。
 
 从 [GitHub Releases](https://github.com/Polaris-Leo/dsh-lazy-tools/releases/tag/v0.3.0)
 下载已发布的 `nakiripolaris-dsh-lazy-tools-0.3.0.tgz`。该归档支持 DSH
