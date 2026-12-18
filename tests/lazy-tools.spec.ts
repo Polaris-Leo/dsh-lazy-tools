@@ -33,7 +33,7 @@ async function harness(config: Config = {}): Promise<{ ctx: Context; plugin: Fib
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const plugin = await ctx.plugin(LazyTools, config)
   return { ctx, plugin }
 }
@@ -316,7 +316,7 @@ describe('deferred tool loading', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, {})
     ctx.tools.register(fixture('read', 'Read a local file'))
     ctx.tools.register(fixture('glob', 'Find files by pattern'))
     ctx.tools.register(fixture('read_image', 'Read an image'))
@@ -359,7 +359,7 @@ describe('deferred tool loading', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, {})
     ctx.tools.register(fixture('read_file', 'Read a local file'))
     ctx.tools.register(fixture('glob', 'Find files by pattern'))
     const agent = await createAgent(ctx, 'hot-load')
@@ -375,7 +375,7 @@ describe('deferred tool loading', () => {
     const ctx = new Context()
     contexts.push(ctx)
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.plugin(AgentLoop, {})
     ctx.tools.register(fixture('glob', 'Find files by pattern'))
     const agent = await createAgent(ctx, 'unmanaged')
 

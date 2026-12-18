@@ -91,20 +91,20 @@ or OpenAI's deferred-tool input items.
 
 ## Installation
 
-This branch targets **DeepSeek Harness 0.3.0-rc.3**. The compatibility
-range is pinned to rc.3 because the PTC search catalog uses that release's
-registry selection implementation.
+The current source supports **DeepSeek Harness `>=0.3.0-rc.1 <0.4.0-0`**.
+CI covers tool hiding, native and PTC activation, Chat allowlists, and MCP
+loading against rc.1 through rc.4.
 
 Download `nakiripolaris-dsh-lazy-tools-0.3.0.tgz` from
 [GitHub Releases](https://github.com/Polaris-Leo/dsh-lazy-tools/releases/tag/v0.3.0)
-and install it into the DSH `web` profile. Substitute your profile name if you
-use a different one:
+for DSH 0.3.0-rc.3. Build the current source below to use the wider range.
+Use the profile name that matches your installation:
 
 ```bash
 dsh plugin --profile web add ./nakiripolaris-dsh-lazy-tools-0.3.0.tgz
 ```
 
-Alternatively, build the plugin from your local checkout and link it:
+Build and link the plugin from your local checkout:
 
 ```bash
 pnpm install --frozen-lockfile

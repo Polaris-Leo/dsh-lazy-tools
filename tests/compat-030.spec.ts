@@ -1,7 +1,7 @@
 /**
- * DSH 0.3.0-rc.3 Compatibility and Integration Specification.
+ * DSH 0.3 Compatibility and Integration Specification.
  *
- * Verifies real @deepseek-ai/dsh-tools (0.3.0-rc.3) interfaces:
+ * Verifies real @deepseek-ai/dsh-tools (0.3) interfaces:
  * - Real `defineTool` registration without mock fixtures
  * - Batch `tools.execute` pipeline invocation
  * - Global deferred tools hidden from agent schemas and system prompt assemblies
@@ -35,7 +35,7 @@ afterEach(async () => {
 })
 
 /**
- * Define a production-grade ToolDefinition using DSH 0.3.0-rc.3's real `defineTool`.
+ * Define a production-grade ToolDefinition using DSH 0.3's real `defineTool`.
  */
 function createRealTool(name: string, description: string, echoText = `ran:${name}`): ToolDefinition {
   return defineTool({
@@ -63,7 +63,7 @@ async function harness(config: Config = {}): Promise<{ ctx: Context; plugin: Fib
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const plugin = await ctx.plugin(LazyTools, config)
   return { ctx, plugin }
 }
@@ -73,7 +73,7 @@ async function createAgent(ctx: Context, id: string): Promise<Agent> {
 }
 
 /**
- * Execute tool calls using real DSH 0.3.0-rc.3 batch `tools.execute` pipeline.
+ * Execute tool calls using real DSH 0.3 batch `tools.execute` pipeline.
  */
 async function executeBatch(
   ctx: Context,
@@ -98,7 +98,7 @@ async function offered(ctx: Context, agent: Agent): Promise<string[]> {
   return assembly.tools.map((schema) => schema.name).sort()
 }
 
-describe('DSH 0.3.0-rc.3 real interface integration and agent isolation', () => {
+describe('DSH 0.3 real interface integration and agent isolation', () => {
   it('hides global tools from agent schemas and offered list by default, blocking direct calls with hint', async () => {
     const { ctx } = await harness()
     const globalTool = createRealTool('database_query', 'Query database contents')

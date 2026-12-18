@@ -90,7 +90,7 @@ async function harness(config: Config) {
   const ctx = new Context()
   contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const plugin = await ctx.plugin(LazyTools, config)
   return {
     ctx,

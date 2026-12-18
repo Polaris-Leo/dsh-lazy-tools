@@ -36,7 +36,7 @@ async function harness(config: Config = {}, mode: 'native' | 'ptc' = 'native'): 
   contexts.push(ctx)
   if (mode === 'ptc') await ctx.plugin(TestPtcRuntime)
   await mountAgentLoopTestDependencies(ctx, { tools: { mode } })
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const plugin = await ctx.plugin(LazyTools, config)
   return { ctx, plugin }
 }

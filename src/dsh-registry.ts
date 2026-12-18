@@ -8,7 +8,7 @@ interface ScopeLayer {
   restrictions: { append(filter: { readonly deny?: ReadonlySet<string> }): () => void }
 }
 
-/** The parts of the rc.3 registry that have no public extension API. */
+/** The parts of the DSH 0.3 registry that have no public extension API. */
 function internals(tools: Context['tools']) {
   return tools as unknown as {
     selectBaseRoot(scope: Agent): { bindings?(scope: Agent): readonly ToolDefinition[] }
@@ -28,7 +28,7 @@ export interface DeferMask {
 
 /** Install an independently owned inherited restriction on the exact agent scope. */
 export function installMask(agent: Agent, names: ReadonlySet<string>): DeferMask {
-  // rc.3's public restrict() copies the deny list. Own the layer entry so
+  // DSH 0.3's public restrict() copies the deny list. Own the layer entry so
   // catalog reads can suspend this mask without disposing or recreating it.
   let suspended = false
   const dispose = internals(agent.ctx.tools).layers.effect(agent.ctx, (layer) =>
@@ -66,7 +66,7 @@ export function readCatalog(tools: Context['tools'], agent: Agent) {
 const listeners = new Set<(agent: Agent) => void>()
 let restoreCapture: (() => void) | undefined
 
-/** The rc.3 loop has no event before tool capture on every model step. */
+/** The DSH 0.3 loop has no event before tool capture on every model step. */
 export function beforeToolCapture(listener: (agent: Agent) => void): () => void {
   if (listeners.size === 0) {
     const capture = ToolStep.capture
