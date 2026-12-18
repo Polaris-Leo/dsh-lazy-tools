@@ -71,6 +71,7 @@ import { beforeToolCapture, installMask, readCatalog, type DeferMask } from './d
 import { autoTune, describeOutcome, resolveAutoTuneOptions } from './autotune.ts'
 import { applyProjectOverride, readProjectOverride, readStoreSync } from './project-config.ts'
 import { DEFAULT_MIN_SAMPLES, DEFAULT_TOP_N, DEFAULT_WINDOW_DAYS } from './history.ts'
+import { installSkillCatalog } from './skill-catalog.ts'
 // Ambient declarations for the optional settings service and the Loader's
 // volatile-update event; imported for their types only, never for values.
 import './settings.ts'
@@ -98,12 +99,14 @@ export interface Config {
   autoTuneTopN?: number
   /** In-window calls a project needs before auto-tune rewrites anything. Default 200. */
   autoTuneMinSamples?: number
+  /** Maximum entries in the initial skill catalog. Zero leaves the host catalog intact. */
+  skillCatalogLimit?: number
 }
 
 /**
  * Schemastery validation and defaults for {@link Config}.
  *
- * Every field is `.volatile()`, which is what lets the Web/Desktop settings
+ * The tool-pattern and auto-tune fields are `.volatile()`, which is what lets the Web/Desktop settings
  * page edit it: the settings plane projects only volatile fields into its
  * forms, and a volatile write swaps the live Config in place instead of
  * remounting the plugin. Volatility is a projection policy, so it does not by
@@ -134,15 +137,15 @@ export const Config = z.object({
   autoTuneWindowDays: z.number().default(DEFAULT_WINDOW_DAYS).volatile(),
   autoTuneTopN: z.number().default(DEFAULT_TOP_N).volatile(),
   autoTuneMinSamples: z.number().default(DEFAULT_MIN_SAMPLES).volatile(),
+  skillCatalogLimit: z.number().step(1).min(0).default(0),
 })
 
 /**
- * {@link Config} as `apply` actually receives it: every field is volatile, so
- * every field arrives as a reference the Loader swaps in place on a live edit.
+ * The catalog limit is read at mount. The settings fields are live references.
  */
 export type LiveConfig = {
-  [K in keyof Required<Config>]: { get(): Exclude<Config[K], undefined> }
-}
+  [K in Exclude<keyof Config, 'skillCatalogLimit'>]: { get(): Exclude<Config[K], undefined> }
+} & Pick<Config, 'skillCatalogLimit'>
 
 /** Render one thrown value for a log line. */
 function errorMessage(error: unknown): string {
@@ -152,8 +155,8 @@ function errorMessage(error: unknown): string {
 /**
  * Read the plugin's current configuration as plain data.
  *
- * Every {@link Config} field is `.volatile()`, so what `apply` receives is not
- * a value but a reference object the Loader swaps in place when a settings save
+ * Each field read here is `.volatile()`, so what `apply` receives is
+ * a reference object the Loader swaps in place when a settings save
  * commits. Reading `config.defer` directly would hand back a reference, and
  * snapshotting it once at install would freeze the process on its startup
  * configuration — a settings-page save would appear to do nothing until the
@@ -198,6 +201,7 @@ interface AgentState {
 export function apply(ctx: Context, config: LiveConfig): void {
   const states = new Map<Agent, AgentState>()
   const home = ctx.get('profileContext')?.home
+  const skillCatalogLimit = config.skillCatalogLimit ?? 0
   /**
    * Depth of registry mutations this plugin is performing itself. Every mask
    * swap fires `tools/change`; re-ranking from inside our own swap would loop.
@@ -412,6 +416,9 @@ export function apply(ctx: Context, config: LiveConfig): void {
       const tools = buildTools(access)
       state.removeTools.push(agent.ctx.tools.register(tools.toolSearch))
       state.removeTools.push(agent.ctx.tools.register(tools.deferExecuteTool))
+      if (Number.isSafeInteger(skillCatalogLimit) && skillCatalogLimit > 0) {
+        state.removeTools.push(installSkillCatalog(ctx, agent, skillCatalogLimit))
+      }
       try {
         refresh(state)
       } catch (error: unknown) {

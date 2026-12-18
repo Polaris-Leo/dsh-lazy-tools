@@ -8,7 +8,7 @@
  * @module @nakiripolaris/dsh-lazy-tools/search
  */
 
-import type { ToolSchema } from '@deepseek-ai/dsh-llm'
+type SearchEntry = { readonly name: string; readonly description: string }
 
 function tokenize(text: string): Set<string> {
   return new Set(
@@ -19,7 +19,7 @@ function tokenize(text: string): Set<string> {
   )
 }
 
-function rankTool(schema: ToolSchema, queryTokens: ReadonlySet<string>): number {
+function rankTool(schema: SearchEntry, queryTokens: ReadonlySet<string>): number {
   const nameTokens = tokenize(schema.name)
   const descTokens = tokenize(schema.description)
   let score = 0
@@ -38,7 +38,7 @@ function rankTool(schema: ToolSchema, queryTokens: ReadonlySet<string>): number 
  * @param limit - maximum number of matches to return.
  * @returns matched tool names ordered by descending score.
  */
-export function searchSchemas(query: string, schemas: readonly ToolSchema[], limit: number): string[] {
+export function searchSchemas(query: string, schemas: readonly SearchEntry[], limit: number): string[] {
   const queryTokens = tokenize(query)
   return schemas
     .map((schema) => ({ name: schema.name, score: rankTool(schema, queryTokens) }))

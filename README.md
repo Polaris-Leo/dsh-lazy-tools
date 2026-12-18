@@ -20,8 +20,7 @@
 ---
 
 > 本项目是 [studyzy/dsh-lazy-tools](https://github.com/studyzy/dsh-lazy-tools) 的社区分支，
-> 由 Polaris-Leo 维护，自 `0.3.0` 起以 **`@nakiripolaris/dsh-lazy-tools`** 发布，
-> 安装包通过 GitHub Releases 分发。
+> 由 Polaris-Leo 维护，npm 包名为 **`@nakiripolaris/dsh-lazy-tools`**。
 > 原始设计与版权归上游作者所有，详见 [LICENSE](LICENSE)。
 
 ## 它是做什么的
@@ -46,7 +45,7 @@
 
 这是一个**纯粹的暴露控制层**：
 
-- 它**不拥有、也不实现**任何工具。
+- 延迟工具的定义和执行由注册该工具的宿主或插件负责。
 - 被延迟的工具是注册表里的普通工具（宿主 composition、agent preset、MCP 等
   第三方工具皆可）；本插件从当前 agent 的注册表中读取它们的
   `name` / `description` / `parameters` 用于发现。
@@ -82,13 +81,11 @@ Anthropic `tool_reference` 或 OpenAI 的 deferred-tool input items）。
 rc.1 至 rc.4 上验证原生和 PTC 模式下的工具隐藏与激活。测试使用模拟用例覆盖
 类似 Chat 的工具白名单，以及类似 MCP 的加载器和 Agent 作用域工具注册。
 
-从 [GitHub Releases](https://github.com/Polaris-Leo/dsh-lazy-tools/releases/tag/v0.3.0)
-下载已发布的 `nakiripolaris-dsh-lazy-tools-0.3.0.tgz`。该归档支持 DSH
-0.3.0-rc.3。要使用扩展的兼容范围，请参照下方步骤构建当前源码。
-使用其他 profile 时，将命令中的 `web` 替换为对应名称：
+从 [npm](https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools) 安装。使用其他
+profile 时，将命令中的 `web` 替换为对应名称。
 
 ```bash
-dsh plugin --profile web add ./nakiripolaris-dsh-lazy-tools-0.3.0.tgz
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.3.2
 ```
 
 从本地仓库构建并链接安装：
@@ -144,12 +141,23 @@ dsh plugin --profile web add "link:$(pwd)"
 | `autoTuneWindowDays` | `number` | `30` | 统计窗口天数。 |
 | `autoTuneTopN` | `number` | `20` | 自动调优保留多少个最常用工具常驻。 |
 | `autoTuneMinSamples` | `number` | `200` | 窗口内调用总数达到该值才允许改写配置。 |
+| `skillCatalogLimit` | 非负整数 | `0` | 技能目录预览最多显示多少项。`0` 使用 DSH 原生目录。 |
 
 修饰符大小写不敏感（`defer(bash)` ≡ `Defer(bash)`）。优先级（从高到低）：
 `noDefer` > `defer`。
 
 > **想彻底关掉延迟加载？** 写 `defer: []` 就行，不需要额外的开关——空列表本身
 > 就表示"不延迟任何工具"，再挂一个布尔开关只会和它互相矛盾。
+
+### 按需发现技能
+
+技能较多时，在 `lazy-tools` 的 `config` 中设置 `skillCatalogLimit: 4` 并重启 profile。
+插件按 DSH 目录的顺序展示前 4 项，每项描述最多 120 字符。模型可以通过
+`skill_search` 搜索该会话中 DSH 允许模型调用的技能，最多返回 5 项，然后用原生
+`skill` 读取全文。用户仍可输入 `/技能名` 直接加载。若当前作用域无法调用原生
+`skill` 或 `skill_search`，或 DSH 报告技能发现不完整，则保留宿主的目录。
+
+这个选项通过 `cordis.patch.yml` 配置。建议在新会话比较开关前后的输入，旧会话中已写入的目录仍属于历史。
 
 ### 在界面里配置
 
