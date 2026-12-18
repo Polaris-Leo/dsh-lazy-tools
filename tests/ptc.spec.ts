@@ -40,7 +40,7 @@ async function harness(config: Config = {}): Promise<{ ctx: Context; plugin: Fib
   provideWorkingDirectoryFixture(ctx)
   await ctx.plugin(TestPtcRuntime)
   await mountAgentLoopTestDependencies(ctx, { tools: { mode: 'ptc' } })
-  await ctx.plugin(AgentLoop, { agents: [] })
+  await ctx.plugin(AgentLoop, {})
   const plugin = await ctx.plugin(LazyTools, config)
   return { ctx, plugin, runtime: ctx.ptcRuntime as TestPtcRuntime }
 }

@@ -50,8 +50,59 @@ jobs:
       - name: Typecheck tests
         run: pnpm run typecheck:tests
 
+      - name: Build
+        run: pnpm run build
+
       - name: Test
         run: pnpm run test
 
-      - name: Build
-        run: pnpm run build
+      - name: Verify the browser bundle
+        run: pnpm run verify:client
+
+  dsh-compatibility:
+    name: DSH ${{ matrix.dsh }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The frozen-lockfile jobs above already cover 0.3.0-rc.3.
+        dsh: ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.4']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+          cache: pnpm
+      - name: Select the DSH test dependencies
+        env:
+          DSH_TEST_VERSION: ${{ matrix.dsh }}
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          const version = process.env.DSH_TEST_VERSION
+          const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
+          for (const name of Object.keys(manifest.devDependencies)) {
+            if (name.startsWith('@deepseek-ai/dsh-')) {
+              manifest.devDependencies[name] = version
+            }
+          }
+          writeFileSync('package.json', JSON.stringify(manifest, null, 2) + '\n')
+
+          // pnpm uses the first matching rule, so extend each existing exact DSH rule.
+          const workspace = readFileSync('pnpm-workspace.yaml', 'utf8')
+          writeFileSync('pnpm-workspace.yaml', workspace.replace(
+            /^(  - '@deepseek-ai\/dsh-[^@']+@[^']+)'$/gm,
+            (_, entry) => `${entry} || ${version}'`,
+          ))
+          JS
+          pnpm install --no-frozen-lockfile --ignore-scripts
+      - name: Run tests and verify the browser bundle
+        run: |
+          pnpm run typecheck
+          pnpm run typecheck:tests
+          pnpm run build
+          pnpm run test
+          pnpm run verify:client

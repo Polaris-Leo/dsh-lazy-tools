@@ -10,9 +10,9 @@ update the docs when behaviour changes.
 - pnpm 11.7.0 — the exact version is pinned by `packageManager`, so
   [Corepack](https://nodejs.org/api/corepack.html) (`corepack enable`) is the
   easiest way to get it
-- DeepSeek Harness **0.3.0-rc.3** if you want to run the plugin for real; the
-  `peerDependencies` in `package.json` pin the exact host packages it is built
-  against
+- DeepSeek Harness `>=0.3.0-rc.1 <0.4.0-0` to run the plugin in a host. The DSH
+  `peerDependencies` in `package.json` use this range. The development lockfile
+  uses rc.3, and CI exercises rc.1 through rc.4.
 
 ## Setup
 
@@ -35,6 +35,9 @@ pnpm run build            # tsc + tsdown -> lib/
 testing the plugin inside a real harness.
 
 ## Trying a change inside DeepSeek Harness
+
+Try host integration changes on each affected DSH release. For changes that
+affect the full supported range, start with rc.1 through rc.4.
 
 Link the checkout into a DSH profile and restart the app (a profile's plugin
 list and config are read at boot):
@@ -101,10 +104,15 @@ imperative mood and explain the *why* in the body when it is not obvious.
 
 ## Aligning with a new DeepSeek Harness release
 
-`peerDependencies`, `devDependencies` and the `pnpm-workspace.yaml` release-age
-excludes are pinned per DSH release. When DSH moves:
+When updating the DSH development baseline or adding a release to CI:
 
-1. Bump every `@deepseek-ai/*` entry to the new version (and `@deepseek-ai/cordis`
-   / `@deepseek-ai/schemastery` if they moved).
-2. Update the version line in `README.md` / `README.en.md` and `pnpm-workspace.yaml`.
-3. `pnpm install && pnpm check`, then note the change in `CHANGELOG.md`.
+1. For a new development baseline, update the exact `@deepseek-ai/dsh-*`
+   versions in `devDependencies` and the release-age exclusions in
+   `pnpm-workspace.yaml`. Update `@deepseek-ai/cordis` and
+   `@deepseek-ai/schemastery` if the new host requires it, then run `pnpm install`
+   to refresh the lockfile.
+2. Update the CI matrix and run `pnpm check`. Try the affected host integrations
+   on the new release and any other supported releases affected by the change.
+3. If the supported range changes, update `engines.dsh` and the DSH peer ranges
+   in `package.json`. Keep both READMEs in sync with the range and CI coverage,
+   and record compatibility changes in `CHANGELOG.md`.
