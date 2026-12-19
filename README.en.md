@@ -395,7 +395,7 @@ config:
 
 | Component | Role |
 |---|---|
-| `tool_search` | `queries` searches deferred tools by keyword in Chinese or English and activates matches. `tool_names` looks up an exact name and reports its status, including already available tools. |
+| `tool_search` | `queries` searches deferred tools by keyword in Chinese or English and activates matches. `tool_names` looks up exact names, including already available tools. The result text shows up to 10 matches with their names, statuses, and descriptions, and reports how many it omitted. Provider descriptions are untrusted metadata, capped at 120 characters after collapsing whitespace. |
 | `defer_execute_tool` | Activates a deferred tool by exact name so the model can call it directly. Useful for activating a tool the model already knows about. |
 | Hiding | A DSH scope restriction removes inactive inherited tools from native declarations and PTC bindings. |
 | Interception | At dispatch, DSH rejects tools that the current model step did not declare. |
@@ -425,7 +425,7 @@ next turn: model calls todo_write directly (full schema now in the tools list)
   them.
 - **Scope restrictions compose.** The agent's registry applies the plugin's
   restriction alongside restrictions from the host and ancestor scopes. A
-  lookup returns `unavailable` for a tool denied by another restriction.
+  lookup returns `not_found` for a tool denied by another restriction.
 - **Tool origin does not matter.** Host composition, agent presets (on the
   Web/Desktop surfaces every model-facing tool is mounted by a preset), MCP
   servers, and tools registered after the agent was created all go through the

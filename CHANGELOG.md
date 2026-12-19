@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Show up to 10 matches in the model-facing `tool_search` result, with an omitted
+  count when there are more. Each displayed match includes its name, status, and
+  a description capped at 120 characters with whitespace collapsed. Descriptions
+  are untrusted provider metadata that the model can use to judge what a
+  deferred tool does before calling it.
+- Replace the `unavailable` tool-search status with the more precise `not_found`.
+  A deferred tool that exists is always activated by `tool_search` and reported
+  as `loaded` (or `already_loaded`); `not_found` only describes an exact-name
+  lookup with no match in the agent's reachable catalog.
 - Improve Chinese and mixed-language discovery in `tool_search` and
   `skill_search`. Prefer exact names, then rank Chinese phrase and word matches.
 - Reserve keyword search results for deferred tools and activate each match once

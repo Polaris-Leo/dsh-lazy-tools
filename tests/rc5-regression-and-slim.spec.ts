@@ -188,13 +188,13 @@ describe('DSH 0.2.1-rc.5 & tool-slim keep strategy regression', () => {
     expect(searchRes.isError).toBe(false)
     expect((searchRes.value as any).matches[0]).toMatchObject({
       name: 'restricted_admin_tool',
-      status: 'unavailable',
+      status: 'not_found',
     })
 
     // defer_execute_tool must not bypass restriction boundary
     const execRes = await execute(ctx, handle.agent, DEFER_EXECUTE_TOOL_NAME, { toolName: 'restricted_admin_tool' })
     expect(execRes.isError).toBe(false)
-    expect((execRes.value as any).status).toBe('unavailable')
+    expect((execRes.value as any).status).toBe('not_found')
 
     // Restricted tool must never appear in offered list
     const active = await offered(ctx, handle.agent)

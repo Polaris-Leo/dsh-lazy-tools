@@ -399,7 +399,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
         const activated: string[] = []
         for (const name of names) {
           if (!known.has(name)) {
-            statuses.set(name, 'unavailable')
+            statuses.set(name, 'not_found')
             continue
           }
           if (deferred.delete(name)) {

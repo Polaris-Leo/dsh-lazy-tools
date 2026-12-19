@@ -269,7 +269,7 @@ describe('deferred tool loading', () => {
     })
   })
 
-  it('reports unavailable for a tool an independent restriction denies', async () => {
+  it('reports not_found for a tool an independent restriction denies', async () => {
     const { ctx } = await harness({ defer: ['Defer(*)'] })
     ctx.tools.register(fixture('public_lookup', 'Find public records'))
     ctx.tools.register(fixture('secret_lookup', 'Find private secret records'))
@@ -281,7 +281,7 @@ describe('deferred tool loading', () => {
 
     const found = await execute(ctx, handle.agent, TOOL_SEARCH_NAME, { tool_names: ['secret_lookup'] })
     expect(found.isError ? undefined : found.value).toMatchObject({
-      matches: [{ name: 'secret_lookup', status: 'unavailable' }],
+      matches: [{ name: 'secret_lookup', status: 'not_found' }],
     })
     expect(await offered(ctx, handle.agent)).not.toContain('secret_lookup')
     await handle.dispose()
@@ -360,14 +360,14 @@ describe('deferred tool loading', () => {
     }
   })
 
-  it('reports unavailable for a name that does not exist', async () => {
+  it('reports not_found for a name that does not exist', async () => {
     const { ctx } = await harness({ defer: ['Defer(*)'] })
     ctx.tools.register(fixture('read_file', 'Read a local file'))
     const agent = await createAgent(ctx, 'typo')
 
     const found = await execute(ctx, agent, TOOL_SEARCH_NAME, { tool_names: ['reed_file'] })
     expect(found.isError ? undefined : found.value).toMatchObject({
-      matches: [{ name: 'reed_file', status: 'unavailable' }],
+      matches: [{ name: 'reed_file', status: 'not_found' }],
     })
   })
 
