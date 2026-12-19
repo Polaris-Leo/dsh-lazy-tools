@@ -84,7 +84,7 @@ rc.1 至 rc.4 上验证原生和 PTC 模式下的工具隐藏与激活。测试�
 profile 时，将命令中的 `web` 替换为对应名称。
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.3.2
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.3.4
 ```
 
 从本地仓库构建并链接安装：

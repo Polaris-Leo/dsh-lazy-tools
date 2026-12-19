@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.3.4] - 2026-12-19
+
 - Show up to 10 matches in the model-facing `tool_search` result, with an omitted
   count when there are more. Each displayed match includes its name, status, and
   a description capped at 120 characters with whitespace collapsed. Descriptions
@@ -16,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A deferred tool that exists is always activated by `tool_search` and reported
   as `loaded` (or `already_loaded`); `not_found` only describes an exact-name
   lookup with no match in the agent's reachable catalog.
+
+## [0.3.3] - 2026-12-18
+
 - Improve Chinese and mixed-language discovery in `tool_search` and
   `skill_search`. Prefer exact names, then rank Chinese phrase and word matches.
 - Reserve keyword search results for deferred tools and activate each match once
@@ -234,6 +239,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `defer_execute_tool`, the `tools/pre-execute` guard, and the
   `Defer(...)` / `NoDefer(...)` / `deferToolLoading` configuration surface.
 
+[0.3.4]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.4
+[0.3.3]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.3
 [0.3.2]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.2
 [0.3.1]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.1
 [0.3.0]: https://github.com/Polaris-Leo/dsh-lazy-tools/releases/tag/v0.3.0
