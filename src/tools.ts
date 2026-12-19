@@ -12,8 +12,16 @@ import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { searchSchemas } from './search.ts'
 
-/** Loading outcome for one tool named in a search result. */
-export type LoadStatus = 'loaded' | 'already_loaded' | 'unavailable'
+/**
+ * Loading outcome for one tool named in a search result.
+ *
+ * A deferred tool that exists in the catalog is activated immediately by
+ * `tool_search`, so it is reported as `loaded` (or `already_loaded` when it
+ * was resident/already active) — never as an error state. `not_found` only
+ * says the exact-name lookup did not match any tool reachable by this agent;
+ * it is a lookup result, not a permission verdict or a pending-load state.
+ */
+export type LoadStatus = 'loaded' | 'already_loaded' | 'not_found'
 
 /** One ranked match returned by `tool_search`. */
 export interface ToolMatch {
@@ -32,10 +40,10 @@ export interface ToolsAccess {
   activate(names: readonly string[]): Map<string, LoadStatus>
 }
 
-const RESULT_STATUSES = ['loaded', 'already_loaded', 'unavailable'] as const
+const RESULT_STATUSES = ['loaded', 'already_loaded', 'not_found'] as const
 
-/** Description shown for a name the agent cannot reach at all. */
-const UNREACHABLE_DESCRIPTION = 'No such tool is reachable from this agent.'
+/** Description shown when an exact-name lookup has no match in this agent's catalog. */
+const NOT_FOUND_DESCRIPTION = 'No reachable tool matched this exact name.'
 
 /** Maximum characters of a tool description included in the compact search result. */
 const DESCRIPTION_LIMIT = 120
@@ -64,7 +72,7 @@ const TEXT = (text: string): ContentBlock => ({ type: 'text', text })
 /** Resolve one requested name to a renderable match against the catalog. */
 function toMatch(access: ToolsAccess, name: string, status: LoadStatus): ToolMatch {
   const schema = access.catalog.find((candidate) => candidate.name === name)
-  return { name, description: schema?.description ?? UNREACHABLE_DESCRIPTION, status }
+  return { name, description: schema?.description ?? NOT_FOUND_DESCRIPTION, status }
 }
 
 /**
@@ -196,7 +204,7 @@ export function buildTools(access: ToolsAccess): {
     }),
     execute: (args) => {
       const name = args.toolName
-      const status = access.activate([name]).get(name) ?? 'unavailable'
+      const status = access.activate([name]).get(name) ?? 'not_found'
       return Promise.resolve({ toolName: name, status })
     },
   })

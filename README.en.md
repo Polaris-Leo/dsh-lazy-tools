@@ -425,7 +425,7 @@ next turn: model calls todo_write directly (full schema now in the tools list)
   them.
 - **Scope restrictions compose.** The agent's registry applies the plugin's
   restriction alongside restrictions from the host and ancestor scopes. A
-  lookup returns `unavailable` for a tool denied by another restriction.
+  lookup returns `not_found` for a tool denied by another restriction.
 - **Tool origin does not matter.** Host composition, agent presets (on the
   Web/Desktop surfaces every model-facing tool is mounted by a preset), MCP
   servers, and tools registered after the agent was created all go through the

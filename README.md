@@ -368,7 +368,9 @@ model: tool_search({ tool_names: ["todo_write"] })
 - **延迟工具在搜索前不可见。** 模型看不到延迟工具的名字，只能依赖
   `tool_search` 的检索来发现它们。
 - **作用域限制可以叠加。** 插件在当前 agent 的注册表中添加限制，和宿主、
-  父级作用域的限制同时生效。其他限制已拒绝的工具在搜索中返回 `unavailable`。
+  父级作用域的限制同时生效。其他限制已拒绝的工具不会出现在当前 Agent 的工具目录中，
+  按精确名查询会返回 `not_found`（不复述其存在）。普通的延迟工具不会返回
+  `not_found`：命中后状态是 `loaded`，本来就是常驻或已激活的是 `already_loaded`。
 - **不区分工具的来源平面。** 宿主 composition、agent preset（Web/Desktop 的
   模型可见工具全部由 preset 挂载）、MCP 服务器，以及 agent 创建之后才注册的
   工具，走的是同一套延迟/搜索逻辑。

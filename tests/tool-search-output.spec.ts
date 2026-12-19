@@ -64,7 +64,7 @@ describe('tool_search model-facing result text', () => {
     ].join('\n'))
   })
 
-  it('keeps the structured description and reports loaded, already_loaded and unavailable with context', async () => {
+  it('keeps the structured description and reports loaded, already_loaded and not_found with context', async () => {
     const { ctx, agent } = await harness()
     const description = 'Run read-only SQL queries against the workspace database.'
     ctx.tools.register(fixture('sql_query', description))
@@ -84,10 +84,13 @@ describe('tool_search model-facing result text', () => {
     const already = await execute(ctx, agent, { tool_names: ['sql_query'] })
     expect(text(already)).toContain('- sql_query: already_loaded\n  Run read-only SQL queries')
 
-    const unavailable = await execute(ctx, agent, { tool_names: ['missing_tool'] })
-    expect(text(unavailable)).toContain(
-      '- missing_tool: unavailable\n  No such tool is reachable from this agent.',
+    const notFound = await execute(ctx, agent, { tool_names: ['missing_tool'] })
+    expect(text(notFound)).toContain(
+      '- missing_tool: not_found\n  No reachable tool matched this exact name.',
     )
+    expect(notFound.isError ? undefined : notFound.value).toMatchObject({
+      matches: [{ name: 'missing_tool', status: 'not_found' }],
+    })
     expect(text(await execute(ctx, agent, { queries: ['no-such-capability-xyz'] }))).toBe('No matching tools found.')
   })
 
