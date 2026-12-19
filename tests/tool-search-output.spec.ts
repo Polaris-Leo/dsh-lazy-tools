@@ -1,0 +1,125 @@
+/**
+ * Model-facing text of `tool_search`: every match must carry enough context
+ * (name, status, bounded description) to judge a deferred tool before loading it.
+ */
+import { afterEach, describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { SessionId, type JsonValue } from '@deepseek-ai/dsh-session'
+import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import { defineContentToolFixture, executeTool } from './fixture-tools.ts'
+import * as LazyTools from '../src/index.ts'
+import { TOOL_SEARCH_NAME } from '../src/index.ts'
+
+const contexts: Context[] = []
+
+afterEach(async () => {
+  for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
+})
+
+function fixture(name: string, description: string) {
+  return defineContentToolFixture({
+    name,
+    description,
+    parameters: {},
+    async execute() { return [{ type: 'text', text: `ran:${name}` }] },
+  })
+}
+
+async function harness(): Promise<{ ctx: Context; agent: Agent }> {
+  const ctx = new Context()
+  contexts.push(ctx)
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(AgentLoop, {})
+  await ctx.plugin(LazyTools, {})
+  const agent = await ctx.agentLoop.create(SessionId('tool-search-output'), { provider: 'mock', model: 'mock' })
+  return { ctx, agent }
+}
+
+async function execute(ctx: Context, agent: Agent, args: JsonValue): Promise<ToolExecutionResult> {
+  return await executeTool(ctx, agent, TOOL_SEARCH_NAME, args)
+}
+
+function text(result: ToolExecutionResult): string {
+  if (result.isError) throw new Error(result.error.message)
+  return result.content.map((block) => block.type === 'text' ? block.text : '').join('')
+}
+
+describe('tool_search model-facing result text', () => {
+  it('renders the name, status and description of every keyword match', async () => {
+    const { ctx, agent } = await harness()
+    ctx.tools.register(fixture('file_search', 'Find file names by pattern.'))
+    ctx.tools.register(fixture('workspace_lookup', 'Search file contents across the workspace.'))
+
+    const result = await execute(ctx, agent, { queries: ['file search'], top_k: 2 })
+    expect(text(result)).toBe([
+      'Tool search results:',
+      '- file_search: loaded',
+      '  Find file names by pattern.',
+      '- workspace_lookup: loaded',
+      '  Search file contents across the workspace.',
+      'Remaining deferred tools: 0.',
+    ].join('\n'))
+  })
+
+  it('keeps the structured description and reports loaded, already_loaded and unavailable with context', async () => {
+    const { ctx, agent } = await harness()
+    const description = 'Run read-only SQL queries against the workspace database.'
+    ctx.tools.register(fixture('sql_query', description))
+
+    const loaded = await execute(ctx, agent, { tool_names: ['sql_query'] })
+    expect(loaded).toMatchObject({
+      isError: false,
+      value: { matches: [{ name: 'sql_query', description, status: 'loaded' }], remainingDeferred: 0 },
+    })
+    expect(text(loaded)).toBe([
+      'Tool search results:',
+      '- sql_query: loaded',
+      `  ${description}`,
+      'Remaining deferred tools: 0.',
+    ].join('\n'))
+
+    const already = await execute(ctx, agent, { tool_names: ['sql_query'] })
+    expect(text(already)).toContain('- sql_query: already_loaded\n  Run read-only SQL queries')
+
+    const unavailable = await execute(ctx, agent, { tool_names: ['missing_tool'] })
+    expect(text(unavailable)).toContain(
+      '- missing_tool: unavailable\n  No such tool is reachable from this agent.',
+    )
+    expect(text(await execute(ctx, agent, { queries: ['no-such-capability-xyz'] }))).toBe('No matching tools found.')
+  })
+
+  it('caps descriptions at 120 characters, collapses whitespace and handles empty descriptions', async () => {
+    const { ctx, agent } = await harness()
+    const exact120 = '汉'.repeat(120)
+    const multiline = `  第一行\n\t第二行  ${'x'.repeat(200)}`
+    const compact = multiline.replace(/\s+/g, ' ').trim()
+    const bounded = `${[...compact].slice(0, 119).join('')}…`
+    ctx.tools.register(fixture('boundary', exact120))
+    ctx.tools.register(fixture('multiline', multiline))
+    ctx.tools.register(fixture('empty_description', '  \n\t  '))
+
+    const rendered = text(await execute(ctx, agent, {
+      tool_names: ['boundary', 'multiline', 'empty_description'],
+    }))
+    expect(rendered).toBe([
+      'Tool search results:',
+      '- boundary: loaded',
+      `  ${exact120}`,
+      '- multiline: loaded',
+      `  ${bounded}`,
+      '- empty_description: loaded',
+      '  (no description)',
+      'Remaining deferred tools: 0.',
+    ].join('\n'))
+    const lines = rendered.split('\n')
+    expect([...lines[2].trim()]).toHaveLength(120)
+    expect(lines[2].endsWith('…')).toBe(false)
+    const truncated = lines[4].trim()
+    expect(truncated).toBe(bounded)
+    expect([...truncated]).toHaveLength(120)
+    expect(truncated.endsWith('…')).toBe(true)
+  })
+})

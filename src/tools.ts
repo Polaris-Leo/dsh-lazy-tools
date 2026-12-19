@@ -37,10 +37,25 @@ const RESULT_STATUSES = ['loaded', 'already_loaded', 'unavailable'] as const
 /** Description shown for a name the agent cannot reach at all. */
 const UNREACHABLE_DESCRIPTION = 'No such tool is reachable from this agent.'
 
+/** Maximum characters of a tool description included in the compact search result. */
+const DESCRIPTION_LIMIT = 120
+
+/** Collapse whitespace and cap a description so one result stays compact and readable. */
+function summarizeDescription(description: string): string {
+  const compact = description.replace(/\s+/g, ' ').trim()
+  if (compact.length === 0) return '(no description)'
+  const characters = [...compact]
+  return characters.length <= DESCRIPTION_LIMIT
+    ? compact
+    : `${characters.slice(0, DESCRIPTION_LIMIT - 1).join('')}…`
+}
+
 /** Render a compact model-facing result; full schemas ride the next request. */
 function renderSearch(value: { matches: readonly ToolMatch[]; remainingDeferred: number }): string {
   if (value.matches.length === 0) return 'No matching tools found.'
-  const lines = value.matches.map((match) => `- ${match.name}: ${match.status}`)
+  const lines = value.matches.map(
+    (match) => `- ${match.name}: ${match.status}\n  ${summarizeDescription(match.description)}`,
+  )
   return `Tool search results:\n${lines.join('\n')}\nRemaining deferred tools: ${value.remainingDeferred}.`
 }
 

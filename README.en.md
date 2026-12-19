@@ -395,7 +395,7 @@ config:
 
 | Component | Role |
 |---|---|
-| `tool_search` | `queries` searches deferred tools by keyword in Chinese or English and activates matches. `tool_names` looks up an exact name and reports its status, including already available tools. |
+| `tool_search` | `queries` searches deferred tools by keyword in Chinese or English and activates matches. The result text includes each matched tool's name, status, and a description capped at 120 characters (runs of whitespace collapse to one space). `tool_names` looks up an exact name and reports its status and description, including already available tools. |
 | `defer_execute_tool` | Activates a deferred tool by exact name so the model can call it directly. Useful for activating a tool the model already knows about. |
 | Hiding | A DSH scope restriction removes inactive inherited tools from native declarations and PTC bindings. |
 | Interception | At dispatch, DSH rejects tools that the current model step did not declare. |
