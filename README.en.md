@@ -39,9 +39,10 @@ plugin measures real usage per project and keeps each project's most-used tools
 active while deferring the rest, so every project converges on the set that fits
 it.
 
-Deferred tools are removed from the **tool list the model sees**, so their
-schemas (and names) never reach the model context. The model discovers them on
-demand through `tool_search`, then calls them directly after activation.
+The model's tool list carries full schemas for resident and activated tools.
+The system prompt shows the deferred count and up to 12 names for the current
+agent. The model can browse the full catalog with `tool_search` or activate
+tools by keyword or exact name.
 
 The plugin adds a DSH restriction for each agent. Native mode declares tools
 directly. PTC mode declares program bindings in the `run_code` SDK section.
@@ -54,8 +55,8 @@ This is a **pure exposure-control layer**:
 - Deferred tools are ordinary registry tools (host composition, agent preset,
   third-party/MCP tools); this plugin only observes their `name` /
   `description` / `parameters` in the agent’s registry for discovery.
-- It **cannot proxy execution** — `tool_search` / `defer_execute_tool` only
-  *activate* a tool, after which the model calls that tool directly.
+- The model uses `tool_search` to discover tools and either guard to activate
+  them. The model then calls the activated tool directly.
 
 Because it is implemented purely at the agent layer, it works with **any model
 and any provider** (DeepSeek, OpenAI, Anthropic, Gemini, …) and does not depend
@@ -64,9 +65,9 @@ or OpenAI's deferred-tool input items.
 
 ## Features
 
-- 🔍 **On-demand discovery** — `tool_search` looks tools up by exact name
-  (`tool_names`) or by keyword (`queries`, Chinese and English), activating a
-  match when found.
+- 🔍 **On-demand discovery** — `tool_search({ list: true })` browses the current
+  agent's catalog without activating tools. Use exact names (`tool_names`) or
+  keywords (`queries`, Chinese and English) to find and activate matches.
 - ⚡ **Lazy activation** — matched tools are recorded in the agent's activation
   set and become directly callable from the next model request.
 - ⚡ **Activate by name** — `defer_execute_tool` activates a known tool by its
@@ -395,7 +396,7 @@ config:
 
 | Component | Role |
 |---|---|
-| `tool_search` | `queries` searches deferred tools by keyword in Chinese or English and activates matches. `tool_names` looks up exact names, including already available tools. The result text shows up to 10 matches with their names, statuses, and descriptions, and reports how many it omitted. Provider descriptions are untrusted metadata, capped at 120 characters after collapsing whitespace. |
+| `tool_search` | `{ list: true }` browses the current catalog in name order without activating tools. Each page shows up to 10 names, descriptions, and statuses. Pass the returned `nextAfter` as `after` for the next page. `queries` searches deferred tools in Chinese or English and activates matches. `tool_names` activates exact names. Result text shows up to 10 entries with descriptions capped at 120 characters after collapsing whitespace. |
 | `defer_execute_tool` | Activates a deferred tool by exact name so the model can call it directly. Useful for activating a tool the model already knows about. |
 | Hiding | A DSH scope restriction removes inactive inherited tools from native declarations and PTC bindings. |
 | Interception | At dispatch, DSH rejects tools that the current model step did not declare. |
@@ -406,7 +407,7 @@ config:
 ### Flow
 
 ```
-Prompt: only the guards + always-on core schemas are visible (the zero-config default)
+Prompt: guard and always-on schemas, plus a preview of deferred tool names
    │
    ▼
 model: tool_search({ tool_names: ["todo_write"] })
@@ -420,9 +421,10 @@ next turn: model calls todo_write directly (full schema now in the tools list)
 - **Activation applies from the next model step.** The current step already
   captured its tool declarations and PTC bindings. Call the activated tool on
   the next model step, after the activation result comes back.
-- **Deferred tools are invisible until searched.** The model does not see
-  deferred tools' names; it relies on `tool_search`'s retrieval to discover
-  them.
+- **The catalog stays discoverable.** The system prompt previews a bounded set
+  of deferred names. `tool_search` pages through the complete catalog currently
+  reachable by the agent. When the host uses a complete custom system prompt,
+  the `tool_search` declaration still describes how to browse.
 - **Scope restrictions compose.** The agent's registry applies the plugin's
   restriction alongside restrictions from the host and ancestor scopes. A
   lookup returns `not_found` for a tool denied by another restriction.
@@ -430,10 +432,9 @@ next turn: model calls todo_write directly (full schema now in the tools list)
   Web/Desktop surfaces every model-facing tool is mounted by a preset), MCP
   servers, and tools registered after the agent was created all go through the
   same deferral/search path.
-- **PTC presentation degrades to a no-op.** An agent presented in `ptc` mode
-  only sees the reserved `run_code` transport (pinned as a guard, never
-  deferred) and reaches other capabilities through the generated SDK; deferral
-  does not hide them there — it does not error, it simply has no effect.
+- **PTC mode calls through `run_code`.** The model uses
+  `tools.tool_search(...)` inside the program. Activated tools appear in the SDK
+  bindings on the next step.
 - **State is not persisted across sessions.** The loaded-tool set lives only
   for the current process; a resumed/forked agent re-defers per configuration.
   This avoids writing custom session events that are not registered in

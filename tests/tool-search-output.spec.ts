@@ -49,6 +49,38 @@ function text(result: ToolExecutionResult): string {
 }
 
 describe('tool_search model-facing result text', () => {
+  it('pages through the live catalog by name without activating hidden tools', async () => {
+    const { ctx, agent } = await harness()
+    const names = Array.from({ length: 15 }, (_, index) => `probe_${String(index).padStart(2, '0')}`)
+    const remove = [...names].reverse().map(name => ctx.tools.register(fixture(name, 'Deferred fixture.')))
+    ctx.tools.register(fixture('read', 'Active fixture.'))
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent })
+    const preview = assembly.sections.find(({ name }) => name === 'lazy-tools:catalog')?.text
+    expect(preview).toContain('Names (12 of 15)')
+    expect(preview).toContain(names[11])
+    expect(preview).not.toContain(names[12])
+
+    const first = await execute(ctx, agent, { list: true })
+    expect(first.isError ? undefined : first.value).toMatchObject({
+      matches: [{ name: 'defer_execute_tool', status: 'already_loaded' },
+        ...names.slice(0, 9).map(name => ({ name, status: 'deferred' }))],
+      remainingDeferred: 15,
+      nextAfter: names[8],
+    })
+    expect(text(first)).toContain(`{"list":true,"after":"${names[8]}"}`)
+    expect(ctx.tools.getAll(agent).map(({ name }) => name)).not.toContain(names[0])
+
+    remove[names.length - 1 - 8]()
+    const second = await execute(ctx, agent, { after: names[8] })
+    expect(second.isError ? undefined : second.value).toMatchObject({
+      matches: [...names.slice(9).map(name => ({ name, status: 'deferred' })),
+        { name: 'read', status: 'already_loaded' }, { name: 'tool_search', status: 'already_loaded' }],
+      remainingDeferred: 14,
+    })
+    expect(text(second)).not.toContain('More tools:')
+    expect(ctx.tools.getAll(agent).map(({ name }) => name)).not.toContain(names[14])
+  })
+
   it('renders the name, status and description of every keyword match', async () => {
     const { ctx, agent } = await harness()
     ctx.tools.register(fixture('file_search', 'Find file names by pattern.'))
