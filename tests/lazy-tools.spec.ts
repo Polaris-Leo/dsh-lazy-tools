@@ -201,6 +201,49 @@ async function mountPresetScope(ctx: Context, agent: Agent, tools: string[]) {
 }
 
 describe('deferred tool loading', () => {
+  it('sends the deferred names before activation and updates the catalog on the next model request', async () => {
+    const { ctx } = await harness({ defer: ['quota_lookup', 'report_builder'] })
+    ctx.tools.register(fixture('quota_lookup', 'A quota tool description reserved for discovery results.'))
+    ctx.tools.register(fixture('report_builder', 'Build reports.'))
+    const requests: GenerateOptions[] = []
+    ctx.llm.registerAdapter(['mock'], new class extends LlmAdapter {
+      async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+        requests.push(options)
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+    }())
+    const agent = await createAgent(ctx, 'catalog-requests')
+    const send = async () => {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+    }
+
+    await send()
+    expect(requests[0].tools?.map(({ name }) => name)).not.toContain('quota_lookup')
+    expect(JSON.stringify(requests[0].messages)).toContain('Names (2 of 2)')
+    expect(JSON.stringify(requests[0].messages)).toContain('quota_lookup')
+    expect(JSON.stringify(requests[0].messages)).not.toContain('A quota tool description')
+    const listed = await execute(ctx, agent, TOOL_SEARCH_NAME, { list: true })
+    expect(listed.isError ? undefined : listed.value).toMatchObject({
+      matches: expect.arrayContaining([{ name: 'quota_lookup', description: expect.any(String), status: 'deferred' }]),
+    })
+    expect(await offered(ctx, agent)).not.toContain('quota_lookup')
+    const activated = await execute(ctx, agent, TOOL_SEARCH_NAME, { tool_names: ['quota_lookup'] })
+    expect(activated.isError ? undefined : activated.value).toMatchObject({ matches: [{ status: 'loaded' }] })
+
+    await send()
+    expect(requests[1].tools?.map(({ name }) => name)).toContain('quota_lookup')
+    expect(JSON.stringify(requests[1].messages)).toContain('Names (1 of 1)')
+    expect((await execute(ctx, agent, 'quota_lookup', {})).isError).toBe(false)
+
+    await execute(ctx, agent, DEFER_EXECUTE_TOOL_NAME, { toolName: 'report_builder' })
+    await send()
+    expect(requests[2].tools?.map(({ name }) => name)).toContain('report_builder')
+    const latestMessage = JSON.stringify(requests[2].messages)
+    expect(latestMessage.lastIndexOf('The previous deferred tool preview has been superseded.'))
+      .toBeGreaterThan(latestMessage.lastIndexOf('Names (1 of 1)'))
+  })
+
   it('hides deferred globals from the model-facing assembly and blocks a direct call with a hint', async () => {
     const { ctx } = await harness({ defer: ['glob'] })
     ctx.tools.register(fixture('read_file', 'Read a local file'))
@@ -284,6 +327,12 @@ describe('deferred tool loading', () => {
       matches: [{ name: 'secret_lookup', status: 'not_found' }],
     })
     expect(await offered(ctx, handle.agent)).not.toContain('secret_lookup')
+    const assembly = await ctx.systemPrompt.assemble({ scope: handle.agent })
+    const preview = assembly.sections.find(({ name }) => name === 'lazy-tools:catalog')?.text
+    expect(preview).toContain('public_lookup')
+    expect(preview).not.toContain('secret_lookup')
+    const listed = await execute(ctx, handle.agent, TOOL_SEARCH_NAME, { list: true })
+    expect(JSON.stringify(listed)).not.toContain('secret_lookup')
     await handle.dispose()
   })
 
@@ -308,6 +357,7 @@ describe('deferred tool loading', () => {
     const agent = handle.agent
     const assembly = await ctx.systemPrompt.assemble({ scope: agent, toolStep: ToolStep.capture(ctx.tools, agent) })
     expect(assembly.tools.map(({ name }) => name)).toEqual(['web_fetch'])
+    expect(assembly.sections.find(({ name }) => name === 'lazy-tools:catalog')?.text ?? '').toBe('')
     expect((await execute(ctx, agent, 'web_fetch', {})).isError).toBe(false)
     await handle.dispose()
   })

@@ -66,7 +66,7 @@ import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { applyDefaultPreset, isGuardTool, resolveDeferConfig, type LazyToolsConfig } from './config.ts'
-import { buildTools, type LoadStatus, type ToolsAccess } from './tools.ts'
+import { buildTools, renderDeferredPreview, type LoadStatus, type ToolsAccess } from './tools.ts'
 import { beforeToolCapture, installMask, readCatalog, type DeferMask } from './dsh-registry.ts'
 import { autoTune, describeOutcome, resolveAutoTuneOptions } from './autotune.ts'
 import { applyProjectOverride, readProjectOverride, readStoreSync } from './project-config.ts'
@@ -79,7 +79,7 @@ import './settings.ts'
 /** Cordis plugin name. */
 export const name = 'lazy-tools'
 /** Services required to install a lazy surface on every live agent. */
-export const inject = ['agents', 'tools']
+export const inject = ['agents', 'tools', 'systemPrompt']
 
 /** Model-facing discovery and activation tool names. */
 export const TOOL_SEARCH_NAME = 'tool_search'
@@ -187,7 +187,7 @@ interface AgentState {
   readonly activated: Set<string>
   activationPolicy?: string
   removePreExecute: (() => void) | undefined
-  removeTools: (() => void)[]
+  removeSurface: (() => void)[]
   mask: DeferMask | undefined
   /** The last catalog refresh failed and must be retried before a model step. */
   refreshPending: boolean
@@ -427,7 +427,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
       deferredNames: new Set(),
       activated: new Set(),
       removePreExecute: undefined,
-      removeTools: [],
+      removeSurface: [],
       mask: undefined,
       refreshPending: true,
     }
@@ -435,10 +435,17 @@ export function apply(ctx: Context, config: LiveConfig): void {
     try {
       const access = buildAccess(state)
       const tools = buildTools(access)
-      state.removeTools.push(agent.ctx.tools.register(tools.toolSearch))
-      state.removeTools.push(agent.ctx.tools.register(tools.deferExecuteTool))
+      state.removeSurface.push(agent.ctx.tools.register(tools.toolSearch))
+      state.removeSurface.push(agent.ctx.tools.register(tools.deferExecuteTool))
+      state.removeSurface.push(agent.ctx.systemPrompt.section({
+        name: 'lazy-tools:catalog',
+        order: agent.ctx.systemPrompt.getSectionOrder('TOOLS_SDK') + 1,
+        interpolate: false,
+        text: ({ scope }) => scope === agent ? renderDeferredPreview(state.deferredNames) : '',
+        replacement: 'The previous deferred tool preview has been superseded.',
+      }))
       if (Number.isSafeInteger(skillCatalogLimit) && skillCatalogLimit > 0) {
-        state.removeTools.push(installSkillCatalog(ctx, agent, skillCatalogLimit))
+        state.removeSurface.push(installSkillCatalog(ctx, agent, skillCatalogLimit))
       }
       try {
         refresh(state)
@@ -460,7 +467,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
       })
     } catch (error: unknown) {
       states.delete(agent)
-      for (const remove of state.removeTools) remove()
+      for (const remove of state.removeSurface) remove()
       state.removePreExecute?.()
       state.mask?.dispose()
       throw error
@@ -472,7 +479,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
     const state = states.get(agent)
     if (state === undefined) return
     states.delete(agent)
-    for (const remove of state.removeTools) remove()
+    for (const remove of state.removeSurface) remove()
     state.removePreExecute?.()
     state.mask?.dispose()
   }
