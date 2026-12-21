@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.5.2] - 2026-12-21
+
+### Fixed
+
+- Handle wrapped classification JSON and explicit ID lists from different models,
+  retry unresolved definitions with clearer instructions, and distinguish model
+  request failures and truncated responses from invalid routes in batch history.
+
 ## [0.5.1] - 2026-12-21
 
 ### Changed
@@ -293,6 +301,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `defer_execute_tool`, the `tools/pre-execute` guard, and the
   `Defer(...)` / `NoDefer(...)` / `deferToolLoading` configuration surface.
 
+[0.5.2]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.5.2
 [0.5.1]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.5.1
 [0.5.0]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.5.0
 [0.4.0]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.4.0

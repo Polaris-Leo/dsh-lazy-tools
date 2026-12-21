@@ -121,7 +121,7 @@ Install from [npm](https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools).
 Use the profile name that matches your installation.
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.5.1
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.5.2
 ```
 
 Build and link the plugin from your local checkout:
@@ -455,6 +455,11 @@ Check that the active model may receive tool names, shortened descriptions
 and up to 12 parameter names, types, required flags and descriptions.
 Requests have no chat history, argument values, defaults, results or tool
 access. Routes inform browsing and keyword ranking. If the adapter offers `off`, the worker disables reasoning for that request and caps output at 512 tokens.
+Otherwise it prefers an advertised `minimal` or `low` effort and keeps the 4096-token cap.
+Batch history distinguishes request failures, timeouts, truncated or empty output,
+missing IDs and invalid classifications. Only valid routes with matching IDs from
+completed responses are used. Retries send only unresolved definitions and omit prior replies.
+
 ### Manage classification in plugin settings
 
 Open **Plugins → Lazy tools** and look below the automatic classification switch. No completed turn is required. Progress, the tree and task records stay in settings and add nothing to chat messages, system prompts or tool definitions.
