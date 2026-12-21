@@ -151,16 +151,28 @@ describe('live configuration edits', () => {
 
   it('serves settings without a completed turn and rejects old or unscoped actions', async () => {
     const handle = vi.fn()
+    const settings = { writable: true, configure: () => () => {} }
     const { ctx, plugin, createAgent } = await harness({
       autoTune: false, autoClassify: true, defer: ['Defer(*)'], noDefer: ['resident'],
       toolRoutes: [{ route: 'files/view', names: ['manual'] }],
     }, undefined, ctx => {
       ctx.provide('webServer', {} as never)
+      ctx.provide('settings', settings)
       ctx.provide('connection', { rpc: { handle } } as never)
     })
-    const rpc = handle.mock.calls.find(([channel]) => channel === '/lazy-tools-classification')![1]
+    const handler = handle.mock.calls.find(([channel]) => channel === '/lazy-tools-classification')![1]
+    const signal = new AbortController().signal
+    const rpc = (endpoint: string, payload: unknown) => handler(endpoint, payload, signal, { principal: { kind: 'owner' } })
+    for (const peer of [undefined, { principal: { kind: 'guest' } }]) {
+      for (const endpoint of ['snapshot', 'refresh', 'retry', 'reclassify']) {
+        expect(await handler(endpoint, {}, signal, peer)).toEqual({ ok: false, error: 'unavailable' })
+      }
+    }
     for (const name of ['read', 'manual', 'unknown_a', 'resident', 'denied']) ctx.tools.register(fixture(name, 'File lookup'))
     expect((await rpc('snapshot', {})).value.live).toBe(false)
+    settings.writable = false
+    expect(await rpc('refresh', {})).toEqual({ ok: false, error: 'unavailable' })
+    settings.writable = true
     const agent = await createAgent()
     agent.ctx.tools.restrict({ deny: ['denied'] })
     const before = await agent.session.readEvents()
@@ -179,8 +191,9 @@ describe('live configuration edits', () => {
     expect((await rpc('reclassify', { revision: 'old' })).ok).toBe(false)
     expect(await agent.session.readEvents()).toEqual(before)
     settingsSave(ctx, plugin, { autoTune: false, autoClassify: false })
-    expect((await rpc('snapshot', {})).value.enabled).toBe(false)
-    expect((await rpc('reclassify', { revision: value.revision })).ok).toBe(false)
+    const disabled = (await rpc('snapshot', {})).value
+    expect(disabled.enabled).toBe(false)
+    expect(await rpc('reclassify', { revision: disabled.revision })).toEqual({ ok: false, error: 'unavailable' })
   })
 
   it('uses a sessionless definition-only classifier, immediately falling back while pending', async () => {

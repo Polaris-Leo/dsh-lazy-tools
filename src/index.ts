@@ -68,7 +68,7 @@ import z from '@deepseek-ai/schemastery'
 import { applyDefaultPreset, isGuardTool, resolveDeferConfig, type LazyToolsConfig } from './config.ts'
 import { assignedRoutes, brief, catalogText, localRoute, validRoute, type ToolRoute } from './catalog.ts'
 import { ClassificationAgent } from './classifier.ts'
-import { STATUS_CHANNEL, statusHandler, type Batch, type Dashboard, type StatusHost, type ToolRow } from './status.ts'
+import { STATUS_CHANNEL, ownerOnly, statusHandler, type Batch, type Dashboard, type StatusHost, type ToolRow } from './status.ts'
 import { buildTools, type LoadStatus, type ToolsAccess } from './tools.ts'
 import { beforeToolCapture, installMask, readCatalog, type DeferMask } from './dsh-registry.ts'
 import { autoTune, describeOutcome, resolveAutoTuneOptions } from './autotune.ts'
@@ -272,16 +272,18 @@ export function apply(ctx: Context, config: LiveConfig): void {
       enabled: !!classifier, live: !!states.size, batches, tools: [...rows.values()],
       ...(classifier?.summary() ?? {
         progress: { done: 0, running: 0, pending: 0, failed: 0, capacity: 0 },
-        revision: '', models: [], busy: false,
+        revision: '', models: [], retryModels: [], unsaved: 0, busy: false,
       }),
     }
   }
-  ctx.inject(['connection', 'webServer'], child => {
+  ctx.inject(['connection', 'webServer', 'settings'], child => {
     const web = child.extend({ webServer: child.get('webServer') })
     const connection = web.get('connection') as StatusHost | undefined
-    connection?.rpc.handle(STATUS_CHANNEL, statusHandler(dashboard, () => {
+    const handle = statusHandler(dashboard, () => {
       for (const state of states.values()) refresh(state)
-    }, op => classifier?.request(op) ?? false))
+    }, op => classifier?.request(op) ?? false)
+    connection?.rpc.handle(STATUS_CHANNEL, ownerOnly(handle, () =>
+      web.settings.writable === true))
   })
 
   /**

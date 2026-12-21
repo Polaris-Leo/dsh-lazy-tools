@@ -3,7 +3,7 @@
  * No AgentRegistry entries, session events, tool calls or chat history.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, unwatchFile, watchFile } from 'node:fs'
 import { mkdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { dirname, join } from 'node:path'
@@ -108,6 +108,16 @@ export class ClassificationAgent {
   private readonly running = new Set<string>()
   private readonly requested = new Map<string, Operation>()
   private generation = randomUUID()
+  private readonly unsaved = new Set<string>()
+
+  // A sibling Web process may replace a route for this profile. Watch the
+  // atomic rename without polling the filesystem in the foreground path.
+  private readonly syncCache = () => {
+    if (this.disposed) return
+    for (const [key, route] of loadCache(this.path)) {
+      if (this.cache.has(key) && !this.unsaved.has(key)) this.cache.set(key, route)
+    }
+  }
 
   // Bound the active working set too. Evicting a still-eligible definition
   // would cause perpetual reclassification on profiles above the limit.
@@ -136,12 +146,15 @@ export class ClassificationAgent {
   constructor(private readonly ctx: Context, home?: string, private readonly batches: Batch[] = []) {
     if (home) this.path = join(home, STORE_DIR_NAME, 'tool-routes.json')
     this.cache = loadCache(this.path)
+    if (this.path) watchFile(this.path, { persistent: false, interval: 2000 }, this.syncCache)
   }
 
   private needsRoute(key: string) {
     return this.requested.has(key) || !this.cache.has(key)
   }
 
+  // A failed replacement can still have a usable, older route in cache.
+  // Keep it addressable for retry without counting it as queued work.
   private phase(key: string): Phase {
     if (this.running.has(key)) return 'running'
     if (!this.needsRoute(key)) return 'done'
@@ -156,20 +169,27 @@ export class ClassificationAgent {
 
   summary() {
     const models = new Set<string>()
+    const retryModels = new Set<string>()
+    let unsaved = 0
     const progress: Record<Phase, number> = { done: 0, running: 0, pending: 0, failed: 0, capacity: 0 }
     const entries = new Set<string>()
     const hash = createHash('sha256').update(this.generation)
     for (const scope of this.scopes.values()) {
-      models.add(scope.provider + '/' + scope.model)
+      const model = scope.provider + '/' + scope.model
       for (const { key } of scope.entries) {
         if (entries.has(key)) continue
         entries.add(key)
         const phase = this.phase(key)
+        if (this.eligible.has(key)) {
+          models.add(model)
+          if (phase === 'failed') retryModels.add(model)
+        }
+        if (this.unsaved.has(key)) unsaved++
         hash.update(key).update(phase)
         progress[phase]++
       }
     }
-    return { progress, models: [...models], revision: hash.digest('hex'), busy: !!this.pending || progress.pending > 0 }
+    return { progress, models: [...models], retryModels: [...retryModels], unsaved, revision: hash.digest('hex'), busy: !!this.pending || progress.pending > 0 }
   }
 
   request(op: Operation) {
@@ -216,6 +236,7 @@ export class ClassificationAgent {
 
   dispose() {
     this.disposed = true
+    if (this.path) unwatchFile(this.path, this.syncCache)
     clearTimeout(this.timer)
     this.scopes.clear()
     this.pending?.abort()
@@ -281,11 +302,15 @@ export class ClassificationAgent {
           if (!signal.aborted && validRoute(route)) {
             if (this.cache.size >= CACHE_LIMIT && !this.cache.has(key)) {
               const stale = [...this.cache.keys()].find(candidate => !this.eligible.has(candidate))
-              if (stale) this.cache.delete(stale)
+              if (stale) {
+                this.cache.delete(stale)
+                this.unsaved.delete(stale)
+              }
             }
             this.cache.set(key, route)
             this.failures.delete(key)
             changed.set(key, route)
+            if (this.path) this.unsaved.add(key)
             this.requested.delete(key)
             task.succeeded++
           } else {
@@ -299,10 +324,19 @@ export class ClassificationAgent {
           }
         }
         if (changed.size && this.path) {
-          await persist(this.path, changed).catch(() => {
+          // Retry memory-only routes on the next write, without another model call.
+          for (const key of this.unsaved) {
+            const value = this.cache.get(key)
+            if (value && this.eligible.has(key)) changed.set(key, value)
+          }
+          try {
+            await persist(this.path, changed)
+            for (const key of changed.keys()) this.unsaved.delete(key)
+            this.syncCache()
+          } catch {
             task.error = 'storage'
             this.ctx.logger.warn('lazy-tools: could not persist tool routes')
-          })
+          }
         }
       } finally {
         if (controller.signal.aborted || (!task.error && task.succeeded !== task.size)) task.error = 'cancelled'

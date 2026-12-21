@@ -27,14 +27,27 @@ export interface Dashboard {
   progress: Record<Phase, number>
   revision: string
   models: string[]
+  retryModels: string[]
+  unsaved: number
   busy: boolean
 }
 export type Response = { ok: true; value: Dashboard } | { ok: false; error: 'stale' | 'unavailable' }
 export interface StatusClient {
   rpc: { call(channel: string, endpoint: string, payload: { revision?: string }): Promise<Response> }
 }
+interface Peer { principal?: { kind?: string } }
 export interface StatusHost {
-  rpc: { handle(channel: string, handler: (endpoint: string, payload: unknown) => Promise<Response>): unknown }
+  rpc: { handle(channel: string, handler: (endpoint: string, payload: unknown, signal: AbortSignal, peer?: Peer) => Promise<Response>): unknown }
+}
+
+/** Only the owner admitted by the DSH host may inspect a profile or start a paid task. */
+export function ownerOnly(handler: ReturnType<typeof statusHandler>, writable: () => boolean) {
+  return async (endpoint: string, payload: unknown, signal: AbortSignal, peer?: Peer): Promise<Response> => {
+    if (peer?.principal?.kind !== 'owner' || signal.aborted || (endpoint !== 'snapshot' && !writable())) {
+      return { ok: false, error: 'unavailable' }
+    }
+    return handler(endpoint, payload)
+  }
 }
 
 export function statusHandler(read: () => Dashboard, refresh: () => void, run: (op: Operation) => boolean) {

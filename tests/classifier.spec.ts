@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -186,6 +186,67 @@ describe('background classification', () => {
     expect(JSON.stringify(batches)).not.toContain('sensitive')
   })
 
+  it('confirms only models receiving failed definitions', async () => {
+    const { worker, requests } = setup(['{"0":"files/read"}', '{}', '{}', '{"0":"web/fetch"}'])
+    const a = owner(), b = owner()
+    b.target.model = 'second'
+    worker.observe(a.agent, [tool('demo')])
+    worker.observe(b.agent, [tool('demo')])
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(worker.summary()).toMatchObject({
+      models: ['mock/demo', 'mock/second'], retryModels: ['mock/second'], busy: false,
+    })
+    expect(worker.request('retry')).toBe(true)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(requests).toHaveLength(4)
+    expect(worker.summary().retryModels).toEqual([])
+  })
+
+  it('marks volatile routes and retries storage without reclassifying the same tool', async () => {
+    vi.useRealTimers()
+    const home = await mkdtemp(join(tmpdir(), 'lazy-storage-'))
+    const path = join(home, 'lazy-tools')
+    await writeFile(path, 'not a directory')
+    const { worker, requests, batches } = setup(['{"0":"files/read"}', '{"0":"web/fetch"}'], [], home)
+    const { agent } = owner()
+    const first = tool('one')
+    try {
+      worker.observe(agent, [first])
+      await vi.waitFor(() => expect(batches[0]?.error).toBe('storage'))
+      expect(worker.summary().unsaved).toBe(1)
+      expect(worker.lookup(first)).toBe('files/read')
+      await rm(path)
+      worker.observe(agent, [first, tool('two')])
+      await vi.waitFor(() => expect(worker.summary().unsaved).toBe(0))
+      expect(requests).toHaveLength(2)
+      expect(JSON.stringify(requests[1].messages)).not.toContain('"one"')
+      expect(Object.values(JSON.parse(await readFile(join(path, 'tool-routes.json'), 'utf8'))).sort())
+        .toEqual(['files/read', 'web/fetch'])
+    } finally {
+      worker.dispose()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('syncs two live caches when a sibling replaces the same route', async () => {
+    vi.useRealTimers()
+    const home = await mkdtemp(join(tmpdir(), 'lazy-shared-'))
+    const first = setup(['{"0":"data/query"}'], [], home).worker
+    const second = setup(['{"0":"files/read"}'], [], home).worker
+    const item = tool('same')
+    try {
+      first.observe(owner().agent, [item])
+      await vi.waitFor(() => expect(first.summary().progress.done).toBe(1))
+      second.observe(owner().agent, [item])
+      await vi.waitFor(() => expect(second.summary().progress.done).toBe(1))
+      await vi.waitFor(() => expect(first.lookup(item)).toBe('files/read'), { timeout: 4000 })
+    } finally {
+      first.dispose()
+      second.dispose()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it('merges independent writers sharing a profile', async () => {
     vi.useRealTimers()
     const home = await mkdtemp(join(tmpdir(), 'lazy-cache-'))
@@ -221,7 +282,7 @@ describe('background classification', () => {
     expect(worker.lookup(tools[1])).toBe('files/read')
     gate.resolve('{"0":"data/find"}')
     await vi.advanceTimersByTimeAsync(3000)
-    expect(worker.summary().progress).toMatchObject({ done: 1, failed: 1 })
+    expect(worker.summary()).toMatchObject({ busy: false, progress: { done: 1, failed: 1, pending: 0 } })
     expect(worker.lookup(tools[1])).toBe('files/read')
     expect(worker.request('retry')).toBe(true)
     await vi.advanceTimersByTimeAsync(300)

@@ -459,9 +459,9 @@ access. Routes inform browsing and keyword ranking. If the adapter offers `off`,
 
 Open **Plugins → Lazy tools** and look below the automatic classification switch. No completed turn is required. Progress, the tree and task records stay in settings and add nothing to chat messages, system prompts or tool definitions.
 
-- Expand the **tool catalog** by group and topic. Search names, descriptions or paths and filter by built-in, manual, AI or local origin. The tool count uses distinct names. Agents with different routes or load states can show separate rows for one name. Without an agent, the panel lists registered tools without creating a session.
+- Expand the **tool catalog** by group and topic. Search names, descriptions or paths and filter by built-in, manual, AI or local origin. The tool count uses distinct names. Agents with different routes or load states can show separate rows for one name. Without an agent, the panel lists registered tools without creating a session. Only the DSH owner can view the panel. Actions also require writable settings.
 - **AI classification** counts eligible definitions per model across live agents. Built-in, manual and resident tools are excluded. Work waits for an available model. The latest 30 batches since startup include time, model, duration, counts and error category.
-- **Refresh tools** checks the current scope. Save edits before choosing **Retry failed** or **Reclassify**. Check the count and models before confirming. Background calls may incur charges. Existing routes remain usable during a rerun and after failures.
+- **Refresh tools** checks the current scope. Save edits before choosing **Retry failed** or **Reclassify**. Check the count and models before confirming. Background calls may incur charges. Existing routes remain usable during a rerun and after failures. A failed cache write shows a count of memory-only routes. The next batch retries writing those still in scope.
 
 The cache in `DSH_HOME/lazy-tools/tool-routes.json` holds up to 2,048
 fingerprints and routes keyed by model and definition summary. Definitions beyond the active limit use local groups. Only failures

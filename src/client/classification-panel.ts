@@ -87,6 +87,11 @@ function ToolTree({ tools, t }: { tools: ToolRow[]; t: Translate }) {
 }
 
 function history({ batches }: Dashboard, t: Translate) {
+  function outcome(task: Dashboard['batches'][number]) {
+    if (task.duration === undefined) return t('running')
+    const label = task.succeeded === 0 ? 'failed' : task.succeeded < task.size ? 'partial' : 'done'
+    return t(label) + ' ' + task.succeeded + '/' + task.size
+  }
   return h('details', { className: 'lt-section' },
     h('summary', null, h('b', null, t('batches')), h('span', { className: 'lt-count' }, batches.length)),
     note(t(batches.length ? 'recent' : 'emptyLog')),
@@ -94,7 +99,7 @@ function history({ batches }: Dashboard, t: Translate) {
       h('div', { key: i, className: 'lt-item' },
         h('div', { className: 'lt-row' },
           h('b', null, t(task.reason)), h('span', { className: 'lt-fill' }, task.model),
-          h('span', { className: 'lt-tag' }, task.duration === undefined ? t('running') : t('done') + ' ' + task.succeeded + '/' + task.size)),
+          h('span', { className: 'lt-tag' }, outcome(task))),
         note(new Date(task.started).toLocaleString() + (task.duration === undefined ? '' : ' · ' + task.duration + ' ms')),
         task.error && note(t(task.error), true)))))
 }
@@ -188,6 +193,7 @@ export function ClassificationPanel({ t, connection, disabled, dirty, enabled }:
       h('div', { className: 'lt-track', role: 'progressbar', 'aria-label': t('progress'), 'aria-valuemin': 0,
         'aria-valuemax': count, 'aria-valuenow': p.done }, h('div', { style: { width: ratio + '%' } }))),
     note(t(!data.enabled ? 'off' : !data.live ? 'inactive' : !data.models.length ? 'noScope' : 'liveNote')),
+    data.unsaved > 0 && note(t('unsaved') + ' · ' + data.unsaved, true),
     p.capacity > 0 && note(t('capacity') + ' · ' + p.capacity),
     h('div', { className: 'lt-row' },
       button('reclassify', () => ask('reclassify'), locked || !count),
@@ -196,7 +202,7 @@ export function ClassificationPanel({ t, connection, disabled, dirty, enabled }:
       h('div', { className: 'lt-row' }, note(t('stale'), true), button('cancel', () => setConfirm(null))) :
       h('div', { className: 'lt-confirm' },
         h('b', null, t(confirm.op) + ' · ' + (confirm.op === 'retry' ? p.failed : count)),
-        note(t('cost')), note(data.models.join(' · ')),
+        note(t('cost')), note((confirm.op === 'retry' ? data.retryModels : data.models).join(' · ')),
         h('div', { className: 'lt-row' }, button('cancel', () => setConfirm(null)),
           button('confirm', () => { dispatch.current?.(confirm.op, confirm.revision); setConfirm(null) }, locked, true)))),
     h(ToolTree, { tools: data.tools, t }), history(data, t))
