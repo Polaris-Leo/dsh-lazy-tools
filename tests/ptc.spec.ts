@@ -214,7 +214,7 @@ describe('PTC mode integration in LazyTools', () => {
     const sdk1 = firstAssembly.sections.find((s) => s.name === 'tools:sdk')?.text
     expect(sdk1).not.toContain('deferred_op')
     expect(sdk1).toContain('active_op')
-    expect(firstAssembly.sections.find((s) => s.name === 'lazy-tools:catalog')?.text).toContain('"deferred_op"')
+    expect(firstAssembly.contexts.find((s) => s.name === 'lazy-tools:catalog')?.text).toContain('deferred_op: "Deferred operation"')
 
     const listed = await runBinding(ctx, runtime, agent, TOOL_SEARCH_NAME, { list: true }, firstStep)
     expect(listed.isError).toBe(false)

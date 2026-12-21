@@ -66,7 +66,8 @@ import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { applyDefaultPreset, isGuardTool, resolveDeferConfig, type LazyToolsConfig } from './config.ts'
-import { buildTools, renderDeferredPreview, type LoadStatus, type ToolsAccess } from './tools.ts'
+import { catalogText } from './catalog.ts'
+import { buildTools, type LoadStatus, type ToolsAccess } from './tools.ts'
 import { beforeToolCapture, installMask, readCatalog, type DeferMask } from './dsh-registry.ts'
 import { autoTune, describeOutcome, resolveAutoTuneOptions } from './autotune.ts'
 import { applyProjectOverride, readProjectOverride, readStoreSync } from './project-config.ts'
@@ -189,8 +190,6 @@ interface AgentState {
   removePreExecute: (() => void) | undefined
   removeSurface: (() => void)[]
   mask: DeferMask | undefined
-  /** The last catalog refresh failed and must be retried before a model step. */
-  refreshPending: boolean
 }
 
 /**
@@ -354,7 +353,6 @@ export function apply(ctx: Context, config: LiveConfig): void {
 
   /** Read and rank a complete catalog before committing the new tool surface. */
   function refresh(state: AgentState): void {
-    state.refreshPending = true
     muting += 1
     try {
       const read = () => readCatalog(ctx.tools, state.agent)
@@ -381,7 +379,6 @@ export function apply(ctx: Context, config: LiveConfig): void {
       if (!keepActivations) state.activated.clear()
       state.activationPolicy = activationPolicy
       state.catalog = catalog
-      state.refreshPending = false
     } finally {
       muting -= 1
     }
@@ -390,8 +387,12 @@ export function apply(ctx: Context, config: LiveConfig): void {
   /** Build the per-agent {@link ToolsAccess} the two tools consume. */
   function buildAccess(state: AgentState): ToolsAccess {
     return {
+      // AgentToolRegistry.set() can change the reachable set silently (e.g. Office).
+      // Re-read the scoped registry once per discovery call, before any activation.
+      refresh: () => refresh(state),
       get catalog() { return state.catalog },
       get deferredNames() { return state.deferredNames },
+      get activated() { return state.activated },
       activate(names) {
         const statuses = new Map<string, LoadStatus>()
         const known = new Set(state.catalog.map((schema) => schema.name))
@@ -429,7 +430,6 @@ export function apply(ctx: Context, config: LiveConfig): void {
       removePreExecute: undefined,
       removeSurface: [],
       mask: undefined,
-      refreshPending: true,
     }
     states.set(agent, state)
     try {
@@ -437,12 +437,20 @@ export function apply(ctx: Context, config: LiveConfig): void {
       const tools = buildTools(access)
       state.removeSurface.push(agent.ctx.tools.register(tools.toolSearch))
       state.removeSurface.push(agent.ctx.tools.register(tools.deferExecuteTool))
-      state.removeSurface.push(agent.ctx.systemPrompt.section({
+      let task = ''
+      state.removeSurface.push(agent.ctx.on('agent/inbox/claimed', ({ agent: current, message }) => {
+        if (current !== agent || message.source.kind !== 'user') return
+        task = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ').slice(0, 2048)
+      }))
+      state.removeSurface.push(agent.ctx.systemPrompt.context({
         name: 'lazy-tools:catalog',
-        order: agent.ctx.systemPrompt.getSectionOrder('TOOLS_SDK') + 1,
+        order: 5001,
         interpolate: false,
-        text: ({ scope }) => scope === agent ? renderDeferredPreview(state.deferredNames) : '',
-        replacement: 'The previous deferred tool preview has been superseded.',
+        text: ({ scope }) => {
+          if (scope !== agent || !state.catalog.some(tool => tool.name === TOOL_SEARCH_NAME)) return ''
+          const pool = state.catalog.filter(tool => state.deferredNames.has(tool.name) || state.activated.has(tool.name))
+          return catalogText(pool, task)
+        },
       }))
       if (Number.isSafeInteger(skillCatalogLimit) && skillCatalogLimit > 0) {
         state.removeSurface.push(installSkillCatalog(ctx, agent, skillCatalogLimit))
@@ -488,7 +496,8 @@ export function apply(ctx: Context, config: LiveConfig): void {
     const state = states.get(agent)
     // A failed retry stops capture. The loop must not send a tool surface
     // that we could not reconcile with the registry.
-    if (!state?.refreshPending) return
+    // Conditional registries (e.g. Office) can change without tools/change.
+    if (!state) return
     if (muting > 0) throw new Error('lazy-tools: cannot capture tools while a registry update is in progress')
     refresh(state)
   }), 'lazy-tools: refresh before tool capture')

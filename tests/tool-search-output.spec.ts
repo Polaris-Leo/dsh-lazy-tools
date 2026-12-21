@@ -49,16 +49,44 @@ function text(result: ToolExecutionResult): string {
 }
 
 describe('tool_search model-facing result text', () => {
+  it('directs the model to call loaded tools and browse after an unknown name', async () => {
+    const { ctx, agent } = await harness()
+    ctx.tools.register(fixture('queue_log', 'Read a log.'))
+    const activate = (toolName: string) => executeTool(ctx, agent, 'defer_execute_tool', { toolName })
+    for (const status of ['loaded', 'already_loaded']) {
+      expect(text(await activate('queue_log'))).toContain(status + '. If needed, call it directly next step')
+    }
+    expect(text(await activate('missing'))).toContain('not_found. Check available names')
+  })
+
+  it('previews a Chinese capability query with required inputs without activating matches', async () => {
+    const { ctx, agent } = await harness()
+    ctx.tools.register(defineContentToolFixture({
+      name: 'queue_log',
+      description: 'Read the latest output from a background job.',
+      parameters: { job_id: { type: 'string', required: true, description: 'Job id from the job list.' } },
+    }))
+    ctx.tools.register(fixture('queue_list', 'List all background jobs.'))
+    const result = await execute(ctx, agent, { list: true, queries: ['查看后台任务的最新输出'], top_k: 1 })
+    expect(result.isError ? undefined : result.value).toMatchObject({
+      matches: [{ name: 'queue_log', status: 'deferred', required: ['job_id'] }],
+      remainingDeferred: 2,
+    })
+    expect(text(result)).toContain('job_id')
+    expect(ctx.tools.getAll(agent).map(tool => tool.name)).not.toContain('queue_log')
+    const byParameter = await execute(ctx, agent, { list: true, queries: ['job_id'] })
+    expect(text(byParameter)).toContain('queue_log')
+  })
+
   it('pages through the live catalog by name without activating hidden tools', async () => {
     const { ctx, agent } = await harness()
     const names = Array.from({ length: 15 }, (_, index) => `probe_${String(index).padStart(2, '0')}`)
     const remove = [...names].reverse().map(name => ctx.tools.register(fixture(name, 'Deferred fixture.')))
     ctx.tools.register(fixture('read', 'Active fixture.'))
     const assembly = await ctx.systemPrompt.assemble({ scope: agent })
-    const preview = assembly.sections.find(({ name }) => name === 'lazy-tools:catalog')?.text
-    expect(preview).toContain('Names (12 of 15)')
-    expect(preview).toContain(names[11])
-    expect(preview).not.toContain(names[12])
+    const preview = assembly.contexts.find(({ name }) => name === 'lazy-tools:catalog')?.text
+    for (const name of names) expect(preview).toContain(name)
+    expect(preview).toContain('Deferred fixture.')
 
     const first = await execute(ctx, agent, { list: true })
     expect(first.isError ? undefined : first.value).toMatchObject({

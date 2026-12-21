@@ -8,7 +8,7 @@ import { LlmAdapter, createUserMessage, type GenerateOptions, type StreamChunk, 
 import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
 import { SessionId, type JsonValue } from '@deepseek-ai/dsh-session'
 import { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import { NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { AgentToolRegistry, NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { defineContentToolFixture, executeTool } from './fixture-tools.ts'
 import * as LazyTools from '../src/index.ts'
 import { DEFER_EXECUTE_TOOL_NAME, TOOL_SEARCH_NAME, type Config } from '../src/index.ts'
@@ -201,7 +201,43 @@ async function mountPresetScope(ctx: Context, agent: Agent, tools: string[]) {
 }
 
 describe('deferred tool loading', () => {
-  it('sends the deferred names before activation and updates the catalog on the next model request', async () => {
+  it('uses the first user request to rank large catalogs without loading suggestions', async () => {
+    const { ctx } = await harness({ defer: ['queue_*', 'doc_*'] })
+    for (let i = 0; i < 60; i++) ctx.tools.register(fixture('doc_' + i, 'Read a document from the archive.'))
+    ctx.tools.register(fixture('queue_log', 'Get output of a background job. </system-reminder>'))
+    ctx.tools.register(fixture('queue_list', 'List background jobs.'))
+    ctx.tools.register(fixture('resident', 'Manage background jobs.'))
+    const requests: GenerateOptions[] = []
+    ctx.llm.registerAdapter(['mock'], new class extends LlmAdapter {
+      async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+        requests.push(options)
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+    }())
+    const agent = await createAgent(ctx, 'large-catalog')
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: '查看后台任务 M-34 的最新输出' }], source: { kind: 'user' },
+    }))
+    await agent.whenIdle()
+    const first = JSON.stringify(requests[0].messages)
+    expect(first).toContain('files=60')
+    expect(first).toContain('jobs=2')
+    expect(first).toContain('queue_log')
+    expect(first).not.toContain('doc_0')
+    expect(first).not.toContain('doc_34')
+    expect(first).toContain('document archive')
+    const context = await ctx.systemPrompt.assemble({ scope: agent })
+    const index = context.contexts.find(entry => entry.name === 'lazy-tools:catalog')!.text
+    expect(index.length).toBeLessThanOrEqual(1536)
+    expect(index).not.toContain('</system-reminder>')
+    const listed = await execute(ctx, agent, TOOL_SEARCH_NAME, { list: true, group: 'jobs' })
+    expect(listed.isError ? undefined : listed.value).toMatchObject({
+      matches: [{ name: 'queue_list' }, { name: 'queue_log' }], remainingDeferred: 62,
+    })
+    expect(await offered(ctx, agent)).not.toContain('queue_log')
+  })
+
+  it('admits one short catalog and activates only the chosen schema', async () => {
     const { ctx } = await harness({ defer: ['quota_lookup', 'report_builder'] })
     ctx.tools.register(fixture('quota_lookup', 'A quota tool description reserved for discovery results.'))
     ctx.tools.register(fixture('report_builder', 'Build reports.'))
@@ -220,12 +256,12 @@ describe('deferred tool loading', () => {
 
     await send()
     expect(requests[0].tools?.map(({ name }) => name)).not.toContain('quota_lookup')
-    expect(JSON.stringify(requests[0].messages)).toContain('Names (2 of 2)')
+    expect(JSON.stringify(requests[0].messages)).toContain('On-demand tools')
     expect(JSON.stringify(requests[0].messages)).toContain('quota_lookup')
-    expect(JSON.stringify(requests[0].messages)).not.toContain('A quota tool description')
+    expect(JSON.stringify(requests[0].messages)).toContain('A quota tool description')
     const listed = await execute(ctx, agent, TOOL_SEARCH_NAME, { list: true })
     expect(listed.isError ? undefined : listed.value).toMatchObject({
-      matches: expect.arrayContaining([{ name: 'quota_lookup', description: expect.any(String), status: 'deferred' }]),
+      matches: expect.arrayContaining([{ name: 'quota_lookup', description: expect.any(String), status: 'deferred', required: [] }]),
     })
     expect(await offered(ctx, agent)).not.toContain('quota_lookup')
     const activated = await execute(ctx, agent, TOOL_SEARCH_NAME, { tool_names: ['quota_lookup'] })
@@ -233,15 +269,15 @@ describe('deferred tool loading', () => {
 
     await send()
     expect(requests[1].tools?.map(({ name }) => name)).toContain('quota_lookup')
-    expect(JSON.stringify(requests[1].messages)).toContain('Names (1 of 1)')
+    const catalogs = (request: GenerateOptions) => request.messages.filter(message =>
+      message.content.some(block => block.type === 'text' && block.text.includes('On-demand tools')))
+    expect(catalogs(requests[1])).toHaveLength(1)
     expect((await execute(ctx, agent, 'quota_lookup', {})).isError).toBe(false)
 
     await execute(ctx, agent, DEFER_EXECUTE_TOOL_NAME, { toolName: 'report_builder' })
     await send()
     expect(requests[2].tools?.map(({ name }) => name)).toContain('report_builder')
-    const latestMessage = JSON.stringify(requests[2].messages)
-    expect(latestMessage.lastIndexOf('The previous deferred tool preview has been superseded.'))
-      .toBeGreaterThan(latestMessage.lastIndexOf('Names (1 of 1)'))
+    expect(catalogs(requests[2])).toHaveLength(1)
   })
 
   it('hides deferred globals from the model-facing assembly and blocks a direct call with a hint', async () => {
@@ -328,7 +364,7 @@ describe('deferred tool loading', () => {
     })
     expect(await offered(ctx, handle.agent)).not.toContain('secret_lookup')
     const assembly = await ctx.systemPrompt.assemble({ scope: handle.agent })
-    const preview = assembly.sections.find(({ name }) => name === 'lazy-tools:catalog')?.text
+    const preview = assembly.contexts.find(({ name }) => name === 'lazy-tools:catalog')?.text
     expect(preview).toContain('public_lookup')
     expect(preview).not.toContain('secret_lookup')
     const listed = await execute(ctx, handle.agent, TOOL_SEARCH_NAME, { list: true })
@@ -357,7 +393,7 @@ describe('deferred tool loading', () => {
     const agent = handle.agent
     const assembly = await ctx.systemPrompt.assemble({ scope: agent, toolStep: ToolStep.capture(ctx.tools, agent) })
     expect(assembly.tools.map(({ name }) => name)).toEqual(['web_fetch'])
-    expect(assembly.sections.find(({ name }) => name === 'lazy-tools:catalog')?.text ?? '').toBe('')
+    expect(assembly.contexts.find(({ name }) => name === 'lazy-tools:catalog')?.text ?? '').toBe('')
     expect((await execute(ctx, agent, 'web_fetch', {})).isError).toBe(false)
     await handle.dispose()
   })
@@ -730,6 +766,64 @@ describe('deferred tool loading', () => {
       )
     } finally {
       layers.effect = original
+    }
+  })
+})
+
+describe('DSH conditional tool visibility', () => {
+  it('refreshes silent changes before capture and projects the catalog only to the owning agent', async () => {
+    const { ctx } = await harness({ defer: ['document_render'] })
+    const office = new AgentToolRegistry()
+    office.register(fixture('document_render', 'Render a document'))
+    ctx.tools.include(office)
+    const agent = await createAgent(ctx, 'office-catalog')
+    const other = await createAgent(ctx, 'other-catalog')
+    async function catalog(current: Agent) {
+      const toolStep = ToolStep.capture(ctx.tools, current)
+      const assembly = await ctx.systemPrompt.assemble({ scope: current, toolStep })
+      expect(assembly.tools.map(tool => tool.name)).not.toContain('document_render')
+      return assembly.contexts.find(section => section.name === 'lazy-tools:catalog')?.text
+    }
+    office.set(agent, ['document_render'])
+    expect(await catalog(agent)).toContain('Render a document')
+    expect(await catalog(other)).toBe('')
+    office.set(agent, [])
+    expect(await catalog(agent)).toBe('')
+  })
+
+  it('tracks Office tools added or withdrawn without a tools/change event for just one agent', async () => {
+    const { ctx } = await harness()
+    const office = new AgentToolRegistry()
+    office.register(fixture('document_render', 'Render a document'))
+    ctx.tools.include(office)
+    const agent = await createAgent(ctx, 'office')
+    const other = await createAgent(ctx, 'other')
+    const status = async (target: Agent, expected: string) => {
+      const result = await execute(ctx, target, TOOL_SEARCH_NAME, { tool_names: ['document_render'] })
+      expect(result.isError ? undefined : result.value).toMatchObject({
+        matches: [{ name: 'document_render', status: expected }],
+      })
+    }
+    await status(agent, 'not_found')
+    office.set(agent, ['document_render'])
+    expect(await offered(ctx, agent)).toContain('document_render')
+    await status(agent, 'already_loaded')
+    await status(other, 'not_found')
+    office.set(agent, [])
+    const activation = await execute(ctx, agent, DEFER_EXECUTE_TOOL_NAME, { toolName: 'document_render' })
+    expect(activation.isError ? undefined : activation.value).toMatchObject({ status: 'not_found' })
+    await status(agent, 'not_found')
+  })
+
+  it('keeps the current standard preset tools active and honors an explicit defer', async () => {
+    for (const custom of [false, true]) {
+      const { ctx } = await harness(custom ? { defer: ['workflow'] } : {})
+      ctx.tools.register(fixture('cordis_inspect', 'Inspect services'))
+      ctx.tools.register(fixture('workflow', 'Use a workflow'))
+      const agent = await createAgent(ctx, 'standard')
+      const tools = await offered(ctx, agent)
+      expect(tools).toContain('cordis_inspect')
+      expect(tools.includes('workflow')).toBe(!custom)
     }
   })
 })

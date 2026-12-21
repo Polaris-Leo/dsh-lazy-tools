@@ -40,9 +40,16 @@ active while deferring the rest, so every project converges on the set that fits
 it.
 
 The model's tool list carries full schemas for resident and activated tools.
-The system prompt shows the deferred count and up to 12 names for the current
-agent. The model can browse the full catalog with `tool_search` or activate
-tools by keyword or exact name.
+The DSH runtime context lists exact names and up to 72 characters of purpose
+per on-demand tool, within 1536 UTF-16 code units. If the full list would
+overflow, the context shows group counts, keywords and up to three suggestions for the
+current user request. Grouping and ranking use local heuristics.
+
+For example, to read the output of a background job, preview descriptions and
+required inputs with `tool_search({list:true, queries:["background job output"]})`
+or browse `tool_search({list:true, group:"jobs"})`. Once the name is known,
+activate it directly with e.g. `defer_execute_tool({toolName:"queue_log"})`.
+Use its actual declaration on the next step. Activation alone does not run it.
 
 The plugin adds a DSH restriction for each agent. Native mode declares tools
 directly. PTC mode declares program bindings in the `run_code` SDK section.
@@ -100,7 +107,7 @@ Install from [npm](https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools).
 Use the profile name that matches your installation.
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.3.4
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.3.5
 ```
 
 Build and link the plugin from your local checkout:
@@ -118,6 +125,8 @@ retain the host's tool list. DSH's MCP loaders and the tools they have
 already loaded into the current agent remain callable.
 
 ## Configuration
+
+The default active set includes rc.4 tools such as `workflow` and `cordis_inspect`. Discovery refreshes the current agent scope before every search or activation, including Office tools exposed after skill loading.
 
 **No configuration is required**: with no `config` at all the plugin runs its
 built-in preset, which is what you get right after installing it.
@@ -137,10 +146,9 @@ built-in preset, which is what you get right after installing it.
 > project on the global rules. The switch applies to open sessions, and saved
 > project rankings take effect again when auto-tuning is re-enabled.
 
-**Naming either `defer` or `noDefer` replaces the preset entirely**, so
-everything follows what you wrote: `defer: []` still means "defer nothing", and
-`defer: ['glob']` defers exactly `glob` — it is not re-protected just because
-`glob` ships in the default core.
+An explicit `noDefer` replaces the default active set. Setting only `defer`
+keeps the defaults except for explicitly named tools. For example, `defer: []`
+defers nothing, and `defer: ['glob']` defers only `glob`.
 
 Configure only to change that default. Configuration lives in the plugin's
 `config` field in the profile's `cordis.patch.yml` (the user patch layer), using
@@ -396,7 +404,7 @@ config:
 
 | Component | Role |
 |---|---|
-| `tool_search` | `{ list: true }` browses the current catalog in name order without activating tools. Each page shows up to 10 names, descriptions, and statuses. Pass the returned `nextAfter` as `after` for the next page. `queries` searches deferred tools in Chinese or English and activates matches. `tool_names` activates exact names. Result text shows up to 10 entries with descriptions capped at 120 characters after collapsing whitespace. |
+| `tool_search` | `{ list: true }` browses the current catalog in name order without activating tools. Each page shows up to 10 names, descriptions, required inputs and statuses. With `list:true`, filter by `group`, `queries` or `tool_names` without activating. Keep filters when paging. Pass the returned `nextAfter` as `after` for the next page. Outside browse mode, `queries` searches deferred tools in Chinese or English and activates matches. `tool_names` activates exact names. Result text shows up to 10 entries with descriptions capped at 120 characters after collapsing whitespace. |
 | `defer_execute_tool` | Activates a deferred tool by exact name so the model can call it directly. Useful for activating a tool the model already knows about. |
 | Hiding | A DSH scope restriction removes inactive inherited tools from native declarations and PTC bindings. |
 | Interception | At dispatch, DSH rejects tools that the current model step did not declare. |
@@ -407,7 +415,7 @@ config:
 ### Flow
 
 ```
-Prompt: guard and always-on schemas, plus a preview of deferred tool names
+Prompt: guard and always-on schemas, plus a compact on-demand tool index
    │
    ▼
 model: tool_search({ tool_names: ["todo_write"] })
@@ -421,8 +429,8 @@ next turn: model calls todo_write directly (full schema now in the tools list)
 - **Activation applies from the next model step.** The current step already
   captured its tool declarations and PTC bindings. Call the activated tool on
   the next model step, after the activation result comes back.
-- **The catalog stays discoverable.** The system prompt previews a bounded set
-  of deferred names. `tool_search` pages through the complete catalog currently
+- **The catalog stays discoverable.** Activated tools stay in the index to avoid
+  repeated snapshots. Current declarations determine readiness. `tool_search` pages through the complete catalog currently
   reachable by the agent. When the host uses a complete custom system prompt,
   the `tool_search` declaration still describes how to browse.
 - **Scope restrictions compose.** The agent's registry applies the plugin's
