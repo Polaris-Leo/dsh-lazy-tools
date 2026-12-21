@@ -39,11 +39,17 @@ plugin measures real usage per project and keeps each project's most-used tools
 active while deferring the rest, so every project converges on the set that fits
 it.
 
+The default preset keeps official tools and selected integrations active.
+For a maximum-deferral test in an isolated profile, set `defer: ['Defer(*)']`,
+`noDefer: []` and `autoTune: false`. This adds a step for commonly used tools.
+Deferral works with `autoClassify` off. Use `list: true` to compare candidates.
+A large `top_k` or multiple queries can load many definitions into later requests.
+
 The model's tool list carries full schemas for resident and activated tools.
-The DSH runtime index is capped at 480 UTF-16 code units. Up to four
+The DSH runtime index is capped at 300 UTF-16 code units. Up to four
 on-demand tools appear with exact names and summaries of up to 60 characters
-if all rows fit. Larger indexes show group counts, keywords and at most one
-local suggestion for this request. A tie produces no automatic suggestion.
+if all rows fit. Larger indexes show groups and up to three candidate names. More than six groups omit counts.
+For up to three groups, the index keeps short keywords and at most one name, skipping ties.
 
 Browse with `tool_search({group:"/"})`, then `group:"files"`. Groups with more
 than five tools and multiple topics first show paths like `files/search`.
@@ -179,7 +185,7 @@ CodeBuddy-style syntax:
 | `autoTuneWindowDays` | `number` | `30` | Length of the history window in days. |
 | `autoTuneTopN` | `number` | `20` | How many of the most-used tools stay active. |
 | `autoTuneMinSamples` | `number` | `200` | In-window calls required before the configuration may be rewritten. |
-| `toolRoutes` | route array | `[]` | Offline browsing assignments. Restart the profile to apply. |
+| `toolRoutes` | route array | `[]` | Manual routes for browsing and keyword ranking. Restart the profile to apply. |
 | `skillCatalogLimit` | nonnegative integer | `0` | Maximum entries in the compact skill catalog. `0` keeps the DSH catalog. |
 
 Modifiers are case-insensitive (`defer(bash)` ≡ `Defer(bash)`). Precedence
@@ -414,7 +420,7 @@ config:
 
 | Component | Role |
 |---|---|
-| `tool_search` | `{ list: true }` browses the current catalog in name order without activating tools. Each page shows up to 10 names, descriptions, required inputs and statuses. With `list:true`, filter by `group`, `queries` or `tool_names` without activating. Keep filters when paging. Pass the returned `nextAfter` as `after` for the next page. Outside browse mode, `queries` searches deferred tools in Chinese or English and activates matches. `tool_names` activates exact names. Result text shows up to 10 entries with descriptions capped at 120 characters after collapsing whitespace. |
+| `tool_search` | `{ list: true }` browses the current catalog in name order without activating tools. Each page shows up to 10 names, descriptions, required inputs and statuses. With `list:true`, filter by `group`, `queries` or `tool_names` without activating. Keep filters when paging. Pass the returned `nextAfter` as `after` for the next page. Outside browse mode, `queries` searches deferred tools in Chinese or English and activates matches. `tool_names` activates exact names. Previews show up to 10 descriptions capped at 120 characters. Activation displays names, statuses and essential hints. Full schemas follow in the next request. |
 | `defer_execute_tool` | Activates a deferred tool by exact name so the model can call it directly. Useful for activating a tool the model already knows about. |
 | Hiding | A DSH scope restriction removes inactive inherited tools from native declarations and PTC bindings. |
 | Interception | At dispatch, DSH rejects tools that the current model step did not declare. |
@@ -434,7 +440,7 @@ rechecks the catalog after each completed turn.
 Check that the active model may receive tool names, shortened descriptions
 and up to 12 parameter names, types, required flags and descriptions.
 Requests have no chat history, argument values, defaults, results or tool
-access. Routes affect browsing only. Web shows classified, pending and
+access. Routes inform browsing and keyword ranking. If the adapter offers `off`, the worker disables reasoning for that request and caps output at 512 tokens. Web shows classified, pending and
 fallback counts for the current eligible set below the latest completed
 turn. No background prompts or replies appear in chat.
 
@@ -459,7 +465,7 @@ toolRoutes:
 ```
 
 Roots are `files`, `jobs`, `agents`, `planning`, `communication`, `development`,
-`media`, `web`, `data` and `other`. Topics start with a lowercase letter and
+`media`, `web`, `data`, `memory`, `office` and `other`. Topics start with a lowercase letter and
 use up to 24 lowercase ASCII letters, digits, underscores or hyphens.
 Invalid paths are ignored. The last valid assignment wins. Routing does
 not grant access or change activation policy.

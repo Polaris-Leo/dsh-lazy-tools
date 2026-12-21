@@ -20,10 +20,11 @@ function owner() {
   return { agent: state as unknown as Agent, target, state }
 }
 
-function setup(answers: (string | Promise<string>)[]) {
+function setup(answers: (string | Promise<string>)[], efforts?: string[]) {
   const requests: GenerateOptions[] = []
   const ctx = {
     llm: {
+      ...(efforts && { resolveModelInfo: async () => ({ reasoning: { efforts: efforts.map(id => ({ id })) } }) }),
       async *stream(options: GenerateOptions) {
         requests.push(options)
         const text = await answers.shift()
@@ -39,6 +40,18 @@ function setup(answers: (string | Promise<string>)[]) {
 describe('background classification', () => {
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.clearAllTimers(); vi.useRealTimers() })
+
+  it.each([true, false])('uses off only when explicitly advertised (%s)', async supportsOff => {
+    const { worker, requests } = setup(['{"0":"data/query"}'], supportsOff ? ['off', 'high'] : ['high'])
+    const { agent } = owner()
+    worker.observe(agent, [tool('lookup')])
+    await vi.advanceTimersByTimeAsync(200)
+    expect(requests[0].reasoningEffort).toBe(supportsOff ? 'off' : undefined)
+    expect(requests[0].maxTokens).toBe(supportsOff ? 512 : 4096)
+    const block = requests[0].messages[0].content[0]
+    if (block.type !== 'text') throw Error('expected projected fields')
+    expect(JSON.parse(block.text)[0].fields).toEqual([['table', 'string', true, 'Which table']])
+  })
 
   it('coalesces eligible scopes, limits each batch and projects parameter metadata', async () => {
     const first = JSON.stringify(Object.fromEntries(Array.from({ length: 8 }, (_, i) => [i, 'data/query'])))

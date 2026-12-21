@@ -11,8 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   definitions. Reuse cached routes, reconcile after completed turns and
   show counts in Web without adding messages to the conversation.
 
-- Browse scoped tools by group and topic. Keep the initial index within 480
-  UTF-16 code units, with up to one local suggestion for larger catalogs.
+- Browse scoped tools by group and topic. Keep the initial index within 300
+  UTF-16 code units and suggest up to three names across diverse groups.
+  Rank using route topics and Chinese terms, keep activation receipts short
+  and use non-reasoning classification when the adapter supports it.
   Support reviewed offline toolRoutes and read-only previews of required inputs.
 - Load one result per keyword query by default. Use top_k for broader
   activation. Read-only queries still preview five alternatives by default.

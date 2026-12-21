@@ -6,7 +6,13 @@
  * @module @nakiripolaris/dsh-lazy-tools/search
  */
 
-type SearchEntry = { readonly name: string; readonly description: string }
+type SearchEntry = {
+  readonly name: string
+  readonly description: string
+  /** Optional tool-only hints. Skill ranking does not depend on routes. */
+  readonly route?: string
+  readonly summary?: string
+}
 
 const chineseWords = new Intl.Segmenter('zh', { granularity: 'word' })
 
@@ -20,13 +26,26 @@ function rankEntry(entry: SearchEntry, words: ReadonlySet<string>, phrases: read
   const description = entry.description.toLowerCase()
   const nameWords = new Set(name.match(/[a-z0-9]+/g))
   const descriptionWords = new Set(description.match(/[a-z0-9]+/g))
+  const topic = new Set(entry.route?.split(' '))
+  const lead = entry.summary?.toLowerCase()
+  const action = name.split('_').at(-1)
   let score = 0
   for (const word of words) {
     if (name === word) score += 100
     else if (nameWords.has(word)) score += 10
     if (descriptionWords.has(word)) score += 3
+    if (lead && name !== word && action === word) score += 4
+    if (topic.has(word)) score += 2
   }
   for (const phrase of phrases) {
+    // Short Chinese capabilities often appear inside longer instructions.
+    // Match informative segments near the start of the definition even
+    // when the rest of the sentence contains unrelated request details.
+    if (lead) {
+      for (const word of phrase.words) {
+        if (lead.includes(word)) score += Math.min(8, word.length * 2)
+      }
+    }
     if (name.includes(phrase.text)) score += 20
     else if (description.includes(phrase.text)) score += 8
     // Multi-character words can appear in a different order. Requiring all of
