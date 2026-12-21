@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+
+- Moved background classification status from conversation replies into plugin settings. Inspect progress, search the tool tree by source and see recent batches without starting a chat.
+- Refresh the catalog, retry failures or reclassify eligible tools with confirmation. Keep valid routes available while replacements are pending.
+
 ## [0.4.0] - 2026-12-21
 
 - Prefer current tool names over explicit deprecated aliases with equivalent

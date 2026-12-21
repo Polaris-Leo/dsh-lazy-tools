@@ -18,6 +18,8 @@
  */
 
 import { createElement } from 'react'
+import { ClassificationPanel } from './classification-panel.ts'
+import type { StatusClient } from '../status.ts'
 import { SettingsForm, SettingsValueField, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 
 import type { LazyToolsPageFace, LazyToolsProjection } from './controller.ts'
@@ -232,6 +234,10 @@ export function LazyToolsCard(props: LazyToolsCardProps): unknown {
         onEdit: (text: string) => { props.edit('autoClassify', text) },
         onReset: () => { props.resetField('autoClassify') },
       }),
+      createElement(ClassificationPanel, {
+        key: 'classification', connection: props.connection, t,
+        disabled: disabled || state.dirty, dirty: state.dirty, enabled: state.autoClassify.text,
+      }),
       SettingsValueField({
         id: 'plugin-config-lazy-tools-window-days',
         label: t('windowDays'),
@@ -271,6 +277,7 @@ export function LazyToolsCard(props: LazyToolsCardProps): unknown {
 
 /** Props the slot renderer supplies to {@link LazyToolsCard}. */
 export interface LazyToolsCardProps {
+  connection?: StatusClient
   /**
    * Which half of the page is being drawn.
    *

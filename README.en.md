@@ -454,9 +454,14 @@ rechecks the catalog after each turn, including interruptions. Group browsing in
 Check that the active model may receive tool names, shortened descriptions
 and up to 12 parameter names, types, required flags and descriptions.
 Requests have no chat history, argument values, defaults, results or tool
-access. Routes inform browsing and keyword ranking. If the adapter offers `off`, the worker disables reasoning for that request and caps output at 512 tokens. Web shows classified, pending and
-fallback counts for the current eligible set below the latest completed
-turn. No background prompts or replies appear in chat.
+access. Routes inform browsing and keyword ranking. If the adapter offers `off`, the worker disables reasoning for that request and caps output at 512 tokens.
+### Manage classification in plugin settings
+
+Open **Plugins → Lazy tools** and look below the automatic classification switch. No completed turn is required. Progress, the tree and task records stay in settings and add nothing to chat messages, system prompts or tool definitions.
+
+- Expand the **tool catalog** by group and topic. Search names, descriptions or paths and filter by built-in, manual, AI or local origin. The tool count uses distinct names. Agents with different routes or load states can show separate rows for one name. Without an agent, the panel lists registered tools without creating a session.
+- **AI classification** counts eligible definitions per model across live agents. Built-in, manual and resident tools are excluded. Work waits for an available model. The latest 30 batches since startup include time, model, duration, counts and error category.
+- **Refresh tools** checks the current scope. Save edits before choosing **Retry failed** or **Reclassify**. Check the count and models before confirming. Background calls may incur charges. Existing routes remain usable during a rerun and after failures.
 
 The cache in `DSH_HOME/lazy-tools/tool-routes.json` holds up to 2,048
 fingerprints and routes keyed by model and definition summary. Definitions beyond the active limit use local groups. Only failures

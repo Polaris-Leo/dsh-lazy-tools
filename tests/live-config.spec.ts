@@ -149,24 +149,38 @@ describe('live configuration edits', () => {
     await vi.waitFor(() => expect(classified).toBe(1))
   })
 
-  it('registers the Web RPC and reports only the matching completed session', async () => {
+  it('serves settings without a completed turn and rejects old or unscoped actions', async () => {
     const handle = vi.fn()
-    const { ctx, createAgent } = await harness({ autoTune: false, autoClassify: true }, undefined, ctx => {
+    const { ctx, plugin, createAgent } = await harness({
+      autoTune: false, autoClassify: true, defer: ['Defer(*)'], noDefer: ['resident'],
+      toolRoutes: [{ route: 'files/view', names: ['manual'] }],
+    }, undefined, ctx => {
       ctx.provide('webServer', {} as never)
       ctx.provide('connection', { rpc: { handle } } as never)
     })
-    ctx.llm.registerAdapter(['mock'], new class extends LlmAdapter {
-      async *stream(): AsyncIterable<StreamChunk> { yield { type: 'finish', reason: { kind: 'stop' } } }
-    }())
-    ctx.tools.register(fixture('unknown_a', 'Report daily attendance.'))
+    const rpc = handle.mock.calls.find(([channel]) => channel === '/lazy-tools-classification')![1]
+    for (const name of ['read', 'manual', 'unknown_a', 'resident', 'denied']) ctx.tools.register(fixture(name, 'File lookup'))
+    expect((await rpc('snapshot', {})).value.live).toBe(false)
     const agent = await createAgent()
-    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Start' }] }))
-    await agent.whenIdle()
-    const call = handle.mock.calls.find(([channel]) => channel === '/lazy-tools-classification')
-    expect(call).toBeDefined()
-    const rpc = call![1]
-    expect(await rpc('current', { sessionId: agent.session.id })).toMatchObject({ ok: true, value: { turn: 1, pending: 1 } })
-    expect(await rpc('current', { sessionId: 'another-session' })).toEqual({ ok: true, value: null })
+    agent.ctx.tools.restrict({ deny: ['denied'] })
+    const before = await agent.session.readEvents()
+    const { value } = await rpc('refresh', {})
+    expect(value.tools).toHaveLength(4)
+    expect(value.tools).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'read', source: 'builtin' }),
+      expect.objectContaining({ name: 'manual', source: 'manual', route: 'files/view' }),
+      expect.objectContaining({ name: 'unknown_a', source: 'local', phase: 'pending' }),
+      expect.objectContaining({ name: 'resident', load: 'resident' }),
+    ]))
+    expect(value.progress.pending).toBe(1)
+    expect(JSON.stringify(value)).not.toContain('denied')
+    expect((await rpc('current', { sessionId: agent.id })).ok).toBe(false)
+    expect((await rpc('retry', {})).ok).toBe(false)
+    expect((await rpc('reclassify', { revision: 'old' })).ok).toBe(false)
+    expect(await agent.session.readEvents()).toEqual(before)
+    settingsSave(ctx, plugin, { autoTune: false, autoClassify: false })
+    expect((await rpc('snapshot', {})).value.enabled).toBe(false)
+    expect((await rpc('reclassify', { revision: value.revision })).ok).toBe(false)
   })
 
   it('uses a sessionless definition-only classifier, immediately falling back while pending', async () => {

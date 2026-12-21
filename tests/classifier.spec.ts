@@ -6,7 +6,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { GenerateOptions, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { ClassificationAgent } from '../src/classifier.ts'
-import { STATUS_CHANNEL, statusHandler } from '../src/status.ts'
+import { statusHandler, type Batch } from '../src/status.ts'
 
 function tool(name: string, description = 'Find records.'): ToolSchema {
   return {
@@ -37,8 +37,9 @@ function setup(answers: (string | Promise<string>)[], efforts?: string[], home?:
       },
     },
   }
-  const worker = new ClassificationAgent(ctx as unknown as Context, home)
-  return { worker, requests, warn: ctx.logger.warn }
+  const batches: Batch[] = []
+  const worker = new ClassificationAgent(ctx as unknown as Context, home, batches)
+  return { worker, requests, batches, warn: ctx.logger.warn }
 }
 
 describe('background classification', () => {
@@ -72,7 +73,7 @@ describe('background classification', () => {
     expect(prompt).toContain('test_7')
     expect(prompt).not.toContain('test_8')
     expect(worker.lookup(tools[8])).toBe('files/read')
-    expect(worker.status(b.agent, 3)).toEqual({ turn: 3, classified: 1, pending: 0, fallback: 0 })
+    expect(worker.summary().progress).toMatchObject({ done: 9, pending: 0, failed: 0 })
   })
 
   it('rejects injected routes, retries only gaps and lets new tools bypass backoff', async () => {
@@ -81,15 +82,15 @@ describe('background classification', () => {
     const tools = [tool('x'), tool('y')]
     worker.observe(agent, tools)
     await vi.advanceTimersByTimeAsync(350)
-    expect(worker.status(agent, 1)?.pending).toBe(1)
+    expect(worker.summary().progress.pending).toBe(1)
     worker.observe(agent, [...tools, tool('z')])
     await vi.advanceTimersByTimeAsync(300)
     expect(requests).toHaveLength(2)
-    expect(worker.status(agent, 1)?.classified).toBe(2)
+    expect(worker.summary().progress.done).toBe(2)
     await vi.advanceTimersByTimeAsync(400_000)
     expect(requests).toHaveLength(3)
     expect(JSON.stringify(requests[2].messages)).not.toContain('"x"')
-    expect(worker.status(agent, 1)).toEqual({ turn: 1, classified: 2, pending: 0, fallback: 1 })
+    expect(worker.summary().progress).toMatchObject({ done: 2, pending: 0, failed: 1 })
     expect(warn).toHaveBeenCalledTimes(1)
   })
 
@@ -136,13 +137,53 @@ describe('background classification', () => {
     const tools = Array.from({ length: 2049 }, (_, i) => tool('test_' + i))
     worker.observe(agent, tools)
     await vi.advanceTimersByTimeAsync(30_000)
-    expect(worker.status(agent, 1)).toEqual({ turn: 1, classified: 2048, pending: 0, fallback: 1 })
+    expect(worker.summary().progress).toMatchObject({ done: 2048, pending: 0, capacity: 1 })
     expect(requests).toHaveLength(256)
     worker.observe(agent, tools.slice(1))
     await vi.advanceTimersByTimeAsync(1000)
     expect(requests).toHaveLength(257)
     expect(worker.lookup(tools[0])).toBeUndefined()
     expect(worker.lookup(tools.at(-1)!)).toBe('data/query')
+  })
+
+  it('rejects obsolete confirmations before refresh and after a model change', async () => {
+    const { worker, requests } = setup(['{"0":"data/query"}'])
+    const { agent, target } = owner()
+    const tools = [tool('lookup')]
+    worker.observe(agent, tools)
+    await vi.advanceTimersByTimeAsync(200)
+    const snapshot = () => ({ ...worker.summary(), enabled: true, live: true, batches: [], tools: [] })
+    const refresh = vi.fn(() => worker.observe(agent, tools))
+    const run = vi.fn((op: 'retry' | 'reclassify') => worker.request(op))
+    const rpc = statusHandler(snapshot, refresh, run)
+    const revision = snapshot().revision
+    expect((await rpc('snapshot', {})).ok).toBe(true)
+    expect((await rpc('reclassify', { revision: 'old' })).ok).toBe(false)
+    expect(refresh).not.toHaveBeenCalled()
+    target.model = 'other'
+    expect(await rpc('reclassify', { revision })).toEqual({ ok: false, error: 'stale' })
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(run).not.toHaveBeenCalled()
+    expect(requests).toHaveLength(1)
+    worker.dispose()
+  })
+
+  it('caps history and rejects a replayed confirmation even after work finishes', async () => {
+    const { worker, requests, batches } = setup(Array(32).fill('{"0":"data/query"}'))
+    worker.observe(owner().agent, [tool('lookup', 'sensitive metadata')])
+    await vi.advanceTimersByTimeAsync(200)
+    const snapshot = () => ({ ...worker.summary(), enabled: true, live: true, batches, tools: [] })
+    const rpc = statusHandler(snapshot, () => {}, op => worker.request(op))
+    for (let i = 0; i < 31; i++) {
+      const payload = { revision: snapshot().revision }
+      expect((await rpc('reclassify', payload)).ok).toBe(true)
+      await vi.advanceTimersByTimeAsync(200)
+      expect(await rpc('reclassify', payload)).toEqual({ ok: false, error: 'stale' })
+    }
+    expect(requests).toHaveLength(32)
+    expect(batches).toHaveLength(30)
+    expect(batches.every(batch => batch.reason === 'reclassify')).toBe(true)
+    expect(JSON.stringify(batches)).not.toContain('sensitive')
   })
 
   it('merges independent writers sharing a profile', async () => {
@@ -161,13 +202,35 @@ describe('background classification', () => {
     }
   })
 
-  it('serves only scoped counts on a valid Web RPC path', async () => {
-    expect(STATUS_CHANNEL.startsWith('/')).toBe(true)
-    const counts = { turn: 2, classified: 0, pending: 1, fallback: 0 }
-    const handler = statusHandler(id => id === 'visible' ? counts : null)
-    expect((await handler('current', { sessionId: 'visible' })).value).toEqual(counts)
-    expect((await handler('current', { sessionId: 'other' })).value).toBeNull()
-    expect((await handler('current', null)).value).toBeNull()
-    expect((await handler('run', { sessionId: 'visible' })).value).toBeNull()
+  it('deduplicates work, keeps previous routes during reclassification and only retries gaps', async () => {
+    const gate = Promise.withResolvers<string>()
+    const { worker, batches, requests } = setup([
+      '{"0":"data/query","1":"files/read"}', gate.promise, 'invalid', '{"0":"media/audio"}',
+    ])
+    const a = owner(), b = owner()
+    const tools = [tool('records'), tool('photo')]
+    worker.observe(a.agent, tools)
+    worker.observe(b.agent, [tool('photo')])
+    await vi.advanceTimersByTimeAsync(200)
+    expect(worker.summary().progress.done).toBe(2)
+    expect(worker.request('retry')).toBe(false)
+    expect(worker.request('reclassify')).toBe(true)
+    expect(worker.request('reclassify')).toBe(false)
+    await vi.advanceTimersByTimeAsync(150)
+    expect(worker.summary().progress.running).toBe(2)
+    expect(worker.lookup(tools[1])).toBe('files/read')
+    gate.resolve('{"0":"data/find"}')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(worker.summary().progress).toMatchObject({ done: 1, failed: 1 })
+    expect(worker.lookup(tools[1])).toBe('files/read')
+    expect(worker.request('retry')).toBe(true)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(worker.lookup(tools[1])).toBe('media/audio')
+    expect(requests).toHaveLength(4)
+    expect(JSON.stringify(requests[3].messages)).not.toContain('"records"')
+    expect(batches[0]).toMatchObject({ reason: 'retry', size: 1, succeeded: 1 })
+    expect(batches[1].error).toBe('invalid')
+    expect(JSON.stringify(batches)).not.toContain('photo')
+    expect(worker.summary().progress.done).toBe(2)
   })
 })
