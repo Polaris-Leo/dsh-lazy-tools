@@ -67,11 +67,13 @@ if (failures.length > 0) {
 // --- Bundle: the runtime contract the kernel enforces ---------------------
 const bundle = readFileSync(bundlePath, 'utf8')
 const registry = new Map()
+let settingsCss
 globalThis.window = {
   __ModuleLoader__: {
     load(registration) {
       if (registry.has(registration.id)) failures.push(`registered "${registration.id}" twice`)
       registry.set(registration.id, registration.factory)
+      settingsCss = registration.meta?.().stylesheets?.['src/client/settings.css']?.text({})
     },
   },
 }
@@ -87,6 +89,13 @@ try {
 
 check('bundle registers a factory under the package name', registry.has(packageName), packageName)
 
+check('settings CSS is registered with the DSH loader', settingsCss?.includes('.lazyTools-panel'))
+const filterStyle = settingsCss?.match(/\.lazyTools-filters \.lazyTools-search,\s*\.lazyTools-filters \.lazyTools-source\s*\{([^}]*)\}/)?.[1]
+check('search and source controls share the same outer height and radius',
+  filterStyle?.includes('box-sizing: border-box') && filterStyle.includes('height: 32px')
+    && filterStyle.includes('border-radius: var(--dsw-radius-md)'))
+check('settings use host theme colors', !/#[0-9a-f]{3,8}\b|color-mix\(/i.test(settingsCss ?? ''))
+check('no inline stylesheet or native action widgets', !/createElement\)?\(["'](?:style|button|input|select|details|summary)["']/.test(bundle))
 const factory = registry.get(packageName)
 // Only primitives and baseline React modules may be requested; anything else
 // means the bundle inlined a dependency the shell also provides.

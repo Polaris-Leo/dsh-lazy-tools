@@ -61,3 +61,48 @@ export function SettingsValueField(props: SettingsValueFieldProps): unknown
 export function SettingsForm(props: SettingsFormProps): unknown
 export function Switch(props: SwitchProps): unknown
 export function Tag(props: TagProps): unknown
+
+export function Button(props: {
+  variant?: 'primary' | 'outline' | 'ghost'
+  size?: 'sm' | 'md'
+  disabled?: boolean
+  onClick(): void
+  children?: unknown
+}): unknown
+export function Input(props: Record<string, unknown>): unknown
+export function CommandText(props: { text: string; label: string }): unknown
+export function IconChevronDownOutlineRegular(props: { size?: number }): unknown
+export function IconSearchOutlineRegular(props: { size?: number }): unknown
+export function DisclosureRow(props: {
+  title: string
+  icon: unknown
+  expandable: boolean
+  open: boolean
+  onToggle(): void
+  expandOnRowClick: boolean
+  rowClassName?: string
+  previewChevron?: boolean
+  headerAccessory?: unknown
+  children?: unknown
+}): unknown
+export function Menu(props: {
+  open: boolean
+  anchor: unknown
+  items: { id: string; label: string }[]
+  selectedId: string
+  onSelect(id: string): void
+  onClose(): void
+  portal?: boolean
+  minWidthFromAnchor?: boolean
+  align?: 'start' | 'end'
+  autoFocus?: boolean
+}): unknown
+export function Modal(props: {
+  open: boolean
+  title: string
+  closeLabel: string
+  onClose(): void
+  description: string
+  children?: unknown
+  footer: unknown
+}): unknown

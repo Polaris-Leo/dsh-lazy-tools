@@ -1,0 +1,143 @@
+/* The host exports Switch but keeps the SettingsValueField wrapper private. */
+.lazyTools-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 0;
+}
+* + .lazyTools-field,
+.lazyTools-item + .lazyTools-item {
+  border-top: .5px solid var(--dsw-alias-border-l2);
+}
+.lazyTools-head,
+.lazyTools-badges,
+.lazyTools-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 8px;
+}
+.lazyTools-label,
+.lazyTools-fill {
+  flex: 1;
+  min-width: 0;
+}
+.lazyTools-label {
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.lazyTools-hint,
+.lazyTools-warning {
+  margin: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.lazyTools-warning {
+  color: var(--dsw-alias-state-warn-primary);
+}
+.lazyTools-panel,
+.lazyTools-item,
+.lazyTools-targets {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 6px;
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--dsh-content-font-size-secondary, 13px);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.lazyTools-panel {
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+  border: .5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg);
+}
+.lazyTools-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lazyTools-stat {
+  flex: 1 1 80px;
+  box-sizing: border-box;
+  min-width: 0;
+  background: var(--dsw-alias-bg-module-platform);
+  border-radius: var(--dsw-radius-md);
+  padding: 8px 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+.lazyTools-stat strong {
+  display: block;
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-primary);
+}
+.lazyTools-track {
+  background: var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-sm);
+  height: 6px;
+  margin-top: 6px;
+  overflow: hidden;
+}
+.lazyTools-track > div {
+  background: var(--dsw-alias-brand-primary);
+  height: 100%;
+  border-radius: inherit;
+}
+.lazyTools-targets {
+  align-items: flex-start;
+}
+.lazyTools-disclosure:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+  border-radius: var(--dsw-radius-sm);
+}
+.lazyTools-filters {
+  margin: 8px 0;
+}
+/* Input sizes its wrapper as content-box, Button uses border-box. */
+.lazyTools-filters .lazyTools-search,
+.lazyTools-filters .lazyTools-source {
+  box-sizing: border-box;
+  height: 32px;
+  border-radius: var(--dsw-radius-md);
+}
+.lazyTools-filters .lazyTools-source {
+  min-width: 8em;
+  padding-inline: 10px;
+  justify-content: space-between;
+  border: .5px solid var(--dsw-alias-border-l4);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.lazyTools-filters .lazyTools-source[aria-expanded="true"] {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+.lazyTools-search {
+  flex: 1 1 136px;
+  min-width: 0;
+}
+.lazyTools-tools {
+  max-height: min(24rem, 50vh);
+  overflow: auto;
+}
+.lazyTools-nest {
+  margin-inline-start: 8px;
+  border-inline-start: .5px solid var(--dsw-alias-border-l2);
+  padding-inline-start: 12px;
+}
+.lazyTools-item {
+  padding: 8px 0;
+}
+.lazyTools-command {
+  flex: 1 1 8em;
+  min-width: 0;
+  --dsl-command-whitespace: pre-wrap;
+}
