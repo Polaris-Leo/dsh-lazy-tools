@@ -28,14 +28,24 @@ function rankEntry(entry: SearchEntry, words: ReadonlySet<string>, phrases: read
   const descriptionWords = new Set(description.match(/[a-z0-9]+/g))
   const topic = new Set(entry.route?.split(' '))
   const lead = entry.summary?.toLowerCase()
+  const leadWords = new Set(lead?.match(/[a-z0-9]+/g))
   const action = name.split('_').at(-1)
-  let score = 0
+  // A Chinese capability title can span several segmented words. Reward
+  // the whole title when it occurs verbatim inside a longer instruction.
+  const title = lead?.match(/^\p{Script=Han}{3,}/u)?.[0]
+  let score = title && phrases.some(phrase => phrase.text.includes(title)) ? 16 : 0
   for (const word of words) {
-    if (name === word) score += 100
+    // A verb in a longer request can name a generic tool ("read") as
+    // well as an action on a specific resource. Exact queries win below.
+    if (name === word) score += lead && words.size > 1 ? 26 : 100
     else if (nameWords.has(word)) score += 10
     if (descriptionWords.has(word)) score += 3
+    if (leadWords.has(word)) score += 2
     if (lead && name !== word && action === word) score += 4
     if (topic.has(word)) score += 2
+    // A list operation may be named "status" or "inspect". Distinguish
+    // those definitions from mutations that only mention lists in passing.
+    if (word === 'list' && lead?.startsWith('list ')) score += 8
   }
   for (const phrase of phrases) {
     // Short Chinese capabilities often appear inside longer instructions.

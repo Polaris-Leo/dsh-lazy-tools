@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Prefer current tool names over explicit deprecated aliases with equivalent
+  inputs. Keep exact legacy lookups and sample both ends of long requests.
+- Fold superseded catalog snapshots and paired updates for expired tools
+  under `trimToolHistory`. Preserve host changes and session replay.
+
 - Return idle activations to the searchable catalog after one unused turn.
   Show reload hints for expired candidates. Set `idleTurns: 0` to keep activations.
 - Shorten older discovery receipts and duplicate long tool text on the session

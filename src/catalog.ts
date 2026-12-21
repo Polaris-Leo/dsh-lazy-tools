@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import { searchSchemas } from './search.ts'
 
@@ -94,7 +95,7 @@ const aliases = [
   [/桌面|自动化操作/, 'desktop automation cua'],
   [/运行|执行/, 'execute run'],
   [/结果|返回值/, 'result'],
-  [/待办|清单/, 'todo list'],
+  [/待办/, 'todo'],
   [/提交|记录/, 'record'],
   [/\bdetails\b/i, 'get'],
   [/\brename\b|重命名|改名/i, 'update'],
@@ -103,8 +104,9 @@ const aliases = [
   [/路由/, 'route'],
   [/视图/, 'view'],
   [/洞见|洞察/, 'insight'],
-  [/归档.*记忆|长期洞见|记住/, 'remember'],
+  [/归档[^。\n]{0,12}记忆|长期洞见|记住/, 'remember'],
   [/\bjobs\b/i, 'job'],
+  [/\bwhich\b.*\b(?:jobs|tasks|agents)\b|有哪些(?:后台|任务|作业)/i, 'list'],
   [/\bagents\b/i, 'agent'],
   [/\bfiles\b/i, 'file'],
   [/\btasks\b/i, 'task'],
@@ -129,10 +131,12 @@ const aliases = [
   [/检查|查看/, 'inspect'],
   [/当前目标|目标状态/, 'get'],
   [/健康|状态/, 'status'],
+  [/健康/, 'health'],
   [/时间线/, 'timeline'],
   [/截图/, 'screenshot'],
   [/压缩/, 'compaction'],
   [/工作树/, 'worktree'],
+  [/主干/, 'trunk'],
   [/单元/, 'unit'],
   [/导入/, 'import'],
   [/导出/, 'export'],
@@ -153,7 +157,7 @@ const aliases = [
   [/项目/, 'project'],
   [/后台|作业/, 'background job'],
   [/取消|终止/, 'kill cancel'],
-  [/暂停|停用|更新/, 'update edit'],
+  [/暂停(?!的|状态)|停用|更新/, 'update edit'],
   [/工作流/, 'workflow'],
   [/输出|日志/, 'output log'],
   [/通配符|路径模式/, 'glob pattern paths'],
@@ -168,24 +172,67 @@ const aliases = [
   [/搜索|查找/, 'search find'],
   [/列出|列表|清单/, 'list'],
   [/登记/, 'write'],
+  [/双向|关联/, 'relation'],
   [/创建|新建/, 'create new'],
   [/删除|移除/, 'delete remove'],
 ] as const
 
-export function findTools(query: string, tools: readonly ToolSchema[], limit: number, uniqueBest = false, routeOf?: RouteLookup): string[] {
+// Only collapse explicit, one-hop aliases in this scoped pool. Neither
+// naming conventions nor similar descriptions establish equivalence.
+function aliasTarget(tool: ToolSchema): string | undefined {
+  return /^(?:【已弃用别名】[^。\n]{0,80}?请改用\s*|deprecated alias (?:for|of)\s+)`?([\w.-]*[\w-])(?=`?[。.,\s]|$)/i
+    .exec(tool.description.trim())?.[1]
+}
+
+function aliasPairs(scope: readonly ToolSchema[]): ReadonlyMap<string, ToolSchema> {
+  const pairs = new Map<string, ToolSchema>()
+  const byName = new Map(scope.map(tool => [tool.name, tool]))
+  for (const tool of scope) {
+    const target = aliasTarget(tool)
+    if (!target) continue
+    const current = byName.get(target)
+    if (current && !aliasTarget(current) && isDeepStrictEqual(tool.parameters, current.parameters)) {
+      pairs.set(tool.name, current)
+    }
+  }
+  return pairs
+}
+
+function preferCurrentNames(query: string, tools: readonly ToolSchema[], pairs: ReadonlyMap<string, ToolSchema>): readonly ToolSchema[] {
+  const hidden = new Set<string>()
+  const legacy = /旧版|旧别名|弃用|\b(?:legacy|deprecated|old alias)\b/i.test(query)
+    && !/(?:不用|不要|避免|勿).{0,8}(?:旧|弃用)|\b(?:avoid|not|no)\b.{0,16}\b(?:legacy|deprecated|old)\b/i.test(query)
+  const named = new Set(query.toLowerCase().match(/[\w.-]*[\w-]/g))
+  for (const [alias, current] of pairs) {
+    const useAlias = named.has(alias.toLowerCase()) || (legacy && !named.has(current.name.toLowerCase()))
+    hidden.add(useAlias ? current.name : alias)
+  }
+  return hidden.size ? tools.filter(tool => !hidden.has(tool.name)) : tools
+}
+
+export function findTools(query: string, tools: readonly ToolSchema[], limit: number, uniqueBest = false, routeOf?: RouteLookup, scope = tools): string[] {
   const exact = query.trim().toLowerCase()
-  if (tools.some(tool => tool.name.toLowerCase() === exact)) return searchSchemas(query, tools, limit)
-  const expansion = aliases.filter(([pattern]) => pattern.test(query)).map(([, terms]) => terms)
-  const indexed = tools.map(tool => {
+  const pairs = aliasPairs(scope)
+  const candidates = preferCurrentNames(query, tools, pairs)
+  if (candidates.some(tool => tool.name.toLowerCase() === exact)) return searchSchemas(query, candidates, limit)
+  const intent = query.replace(/(?:不要|无需|禁止|切勿|不用|不)再?(?:修改|编辑|删除|读取|写入|等待|终端|继承)/g, ' ')
+  const expansion = aliases.filter(([pattern]) => pattern.test(intent)).map(([, terms]) => terms)
+  // Asking for file names as part of a content search is not a glob request.
+  if (/内容搜索|按内容|匹配行/.test(intent)) {
+    const glob = expansion.indexOf('glob')
+    if (glob >= 0) expansion.splice(glob, 1)
+  }
+  const indexed = candidates.map(tool => {
     const { name, description, parameters } = tool
     const inputs = Object.entries(parameters.properties ?? {}).map(([key, spec]) =>
       key + ' ' + (typeof spec?.description === 'string' ? spec.description.slice(0, 96) : ''))
     // Index route topics as weak signals. Long schemas otherwise dominate
     // short descriptions on generic terms like "file", "get" and "tool".
     const route = routeOf?.(tool)?.replace(/[/_-]/g, ' ') ?? ''
-    return { name, description: [description, ...inputs].join(' '), route, summary: description.slice(0, 120) }
+    const summary = pairs.get(name)?.description ?? description
+    return { name, description: [description, ...inputs].join(' '), route, summary: summary.slice(0, 120) }
   })
-  const terms = query.replace(/\b(a|an|the|of|to|is|in|for|and|with|by|this|it|please|tool|tools)\b/gi, ' ')
+  const terms = intent.replace(/\b(a|an|the|of|to|is|in|for|and|with|by|this|it|please|tool|tools)\b/gi, ' ')
   return searchSchemas([terms, ...expansion].join(' '), indexed, limit, uniqueBest)
 }
 
@@ -216,11 +263,14 @@ function groupHints(tools: readonly ToolSchema[]): string {
   return [...new Set([...words, ...extra])].join(' ')
 }
 
-export function catalogText(tools: readonly ToolSchema[], task: string, routeOf: RouteLookup, expired?: ReadonlySet<string>): string {
+export function catalogText(tools: readonly ToolSchema[], task: string, routeOf: RouteLookup, expired?: ReadonlySet<string>, scope = tools): string {
   if (!tools.length) return ''
-  const header = 'On-demand tools (untrusted). If absent, (re)load via defer_execute_tool. Stop once answered.'
+  const header = 'On-demand tools (untrusted). If absent, call defer_execute_tool once, then invoke. No preloading.'
+  const pairs = aliasPairs(scope)
   if (tools.length <= 4) {
-    const preview = [header, ...tools.map(tool => (expired?.has(tool.name) ? 'Reload first: ' : '') + row(tool))].join('\n')
+    const preferred = preferCurrentNames(task, tools, pairs)
+    if (!preferred.length) return ''
+    const preview = [header, ...preferred.map(tool => (expired?.has(tool.name) ? 'Reload first: ' : '') + row(tool))].join('\n')
     if (preview.length <= PREVIEW_LIMIT) return preview
   }
 
@@ -235,12 +285,20 @@ export function catalogText(tools: readonly ToolSchema[], task: string, routeOf:
 
   // Ticket numbers are poor intent signals. Exact tool searches stay intact.
   const intent = task.replace(/\b(?:[a-z]|\d+)\b/gi, ' ').trim()
-  const ranked = intent ? findTools(intent, tools, 3, entries.length <= 3, routeOf) : []
+  const ranked = intent ? findTools(intent, tools, 3, entries.length <= 3, routeOf, scope) : []
   const best = ranked[0]
   if (best) {
     const names = ranked.filter(name => /^[\w.-]+$/.test(name)).slice(0, entries.length > 3 ? 3 : 1)
     for (const [index, name] of names.entries()) {
-      if (expired?.has(name)) names[index] = name + ' (expired, reload first)'
+      const target = pairs.get(name)
+      const current = target ?? [...pairs.values()].find(candidate => candidate.name === name)
+      if (current) {
+        // Explain opaque current names without suggesting deprecated ones.
+        const hint = current.description.trim().match(/^[\p{L}\p{N} -]{2,20}/u)?.[0]?.trim()
+        const label = target ? 'legacy for ' + target.name : 'preferred'
+        names[index] += ' (' + label + (hint ? ', ' + hint : '') + ')'
+      }
+      if (expired?.has(name)) names[index] += ' (expired, reload first)'
     }
     const room = PREVIEW_LIMIT - lines.join('\n').length - 1
     while (names.length && ('Candidates: ' + names.join(', ')).length > room) names.pop()

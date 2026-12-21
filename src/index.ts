@@ -74,7 +74,7 @@ import { beforeToolCapture, installMask, readCatalog, type DeferMask } from './d
 import { autoTune, describeOutcome, resolveAutoTuneOptions } from './autotune.ts'
 import { applyProjectOverride, readProjectOverride, readStoreSync } from './project-config.ts'
 import { DEFAULT_MIN_SAMPLES, DEFAULT_TOP_N, DEFAULT_WINDOW_DAYS } from './history.ts'
-import { trimToolHistory } from './tool-history.ts'
+import { trimCatalogHistory, trimToolHistory } from './tool-history.ts'
 import { installSkillCatalog } from './skill-catalog.ts'
 // Ambient declarations for the optional settings service and the Loader's
 // volatile-update event; imported for their types only, never for values.
@@ -517,6 +517,17 @@ export function apply(ctx: Context, config: LiveConfig): void {
           state.turn = event.data.turn
           state.trimPending = config.trimToolHistory !== false
         }
+        if (event.type === 'step/start' && event.data.step === 1 && config.trimToolHistory !== false
+          && (state.activated.size || state.deferredNames.size)) {
+          // Session publication is not reentrant. Wait for it to finish and
+          // skip cleanup if the step has already progressed or been closed.
+          queueMicrotask(() => {
+            if (states.get(agent) !== state || session.seq !== event.seq + 1) return
+            try { trimCatalogHistory(ctx, session, event.data, state.expired) } catch {
+              ctx.logger.warn('lazy-tools: skipping catalog cleanup for this turn')
+            }
+          })
+        }
         if (!classifier || event.type !== 'turn/end') return
         if (event.data.reason.kind !== 'completed') return
         const turn = state.completedTurn = event.data.turn
@@ -532,7 +543,10 @@ export function apply(ctx: Context, config: LiveConfig): void {
       let task = ''
       state.removeSurface.push(agent.ctx.on('agent/inbox/claimed', ({ agent: current, message }) => {
         if (current !== agent || message.source.kind !== 'user') return
-        task = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ').slice(0, 2048)
+        const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
+        // Long attachments often precede the actual request. Keep both ends
+        // within the same local ranking budget, without changing the message.
+        task = text.length <= 2048 ? text : text.slice(0, 1024) + ' ' + text.slice(-1023)
       }))
       state.removeSurface.push(agent.ctx.systemPrompt.context({
         name: 'lazy-tools:catalog',
@@ -541,7 +555,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
         text: ({ scope }) => {
           if (scope !== agent || !state.catalog.some(tool => tool.name === TOOL_SEARCH_NAME)) return ''
           const pool = state.catalog.filter(tool => state.deferredNames.has(tool.name) || state.activated.has(tool.name))
-          return catalogText(pool, task, routeOf, state.expired)
+          return catalogText(pool, task, routeOf, state.expired, state.catalog)
         },
       }))
       if (Number.isSafeInteger(skillCatalogLimit) && skillCatalogLimit > 0) {

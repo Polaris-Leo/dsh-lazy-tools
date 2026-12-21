@@ -129,7 +129,7 @@ function listCatalog(access: ToolsAccess, args: {
     const candidates = entries.filter(pool)
     const names = new Set(tool_names)
     for (const query of queries) {
-      for (const name of findTools(query, candidates, args.top_k ?? 5, false, access.routeOf)) names.add(name)
+      for (const name of findTools(query, candidates, args.top_k ?? 5, false, access.routeOf, access.catalog)) names.add(name)
     }
     const byName = new Map(entries.map(tool => [tool.name, tool]))
     entries = [...names].flatMap(name => byName.get(name) ?? [])
@@ -245,7 +245,7 @@ export function buildTools(access: ToolsAccess): {
         // Give every query the same deferred list, so repeating a query in a
         // batch cannot load more tools after consuming its first matches.
         const deferred = access.catalog.filter(({ name }) => access.deferredNames.has(name))
-        const found = new Set(queries.flatMap(query => findTools(query, deferred, top_k, false, access.routeOf)))
+        const found = new Set(queries.flatMap(query => findTools(query, deferred, top_k, false, access.routeOf, access.catalog)))
         for (const [activatedName, status] of access.activate([...found])) {
           results.set(activatedName, status)
         }
@@ -259,7 +259,7 @@ export function buildTools(access: ToolsAccess): {
   const deferExecuteTool = defineTool({
     name: 'defer_execute_tool',
     description:
-      'Load by exact name, then call directly.',
+      'Load one missing tool by exact name. On success invoke it next.',
     parameters: {
       toolName: {
         type: 'string',

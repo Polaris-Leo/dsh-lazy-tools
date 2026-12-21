@@ -4,7 +4,7 @@ import type { Fiber } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { LlmAdapter, ToolCallId, createToolResultMessage, createUserMessage, type GenerateOptions, type StreamChunk, type UserMessage } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, projectToolUpdates, ToolCallId, createToolResultMessage, createUserMessage, type GenerateOptions, type StreamChunk, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
 import { SessionId, type JsonValue } from '@deepseek-ai/dsh-session'
 import { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
@@ -201,6 +201,128 @@ async function mountPresetScope(ctx: Context, agent: Agent, tools: string[]) {
 }
 
 describe('tool result history', () => {
+  it.each([true, false])('keeps host changes, current tools and real users across catalog churn (trim: %s)', async trimToolHistory => {
+    const { ctx } = await harness({ defer: ['Defer(*)'], trimToolHistory })
+    ctx.provide('tokenMeter', { estimateMessage: (m: unknown) => JSON.stringify(m).length })
+    for (const name of ['lookup', 'report', 'charge', 'list', 'search', 'archive']) {
+      ctx.tools.register(fixture(name, 'Inspect ' + name))
+    }
+    let directory = 'alpha'
+    ctx.systemPrompt.context({ name: 'host:location', order: 4, interpolate: false, text: () => directory })
+    ctx.llm.registerAdapter(['mock'], new class extends LlmAdapter {
+      async *stream(): AsyncIterable<StreamChunk> { yield { type: 'finish', reason: { kind: 'stop' } } }
+    }())
+    const agent = await createAgent(ctx, 'changing-catalog')
+    const { session } = agent
+    const turn = async (text: string) => {
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await agent.whenIdle()
+    }
+    const activate = async () => execute(ctx, agent, DEFER_EXECUTE_TOOL_NAME, { toolName: 'lookup' })
+    await turn('lookup')
+    await activate()
+    await turn('charge')
+    directory = 'beta'
+    await turn('report')
+    await turn('archive')
+    await turn('search')
+    const events = await session.readEvents()
+    // The disk reader rejects developer messages outside their open step.
+    let position: { turn: number; step: number } | undefined
+    let retired = 0
+    for (const event of events) {
+      if (event.type === 'step/start') position = { turn: event.data.turn, step: event.data.step }
+      if (event.type === 'step/end') position = undefined
+      if (event.type === 'developer/message' && event.data.message.source.kind === 'lazy-tools:retired') {
+        expect(position).toEqual({ turn: event.data.turn, step: event.data.step })
+        retired++
+      }
+    }
+    expect(retired).toBe(trimToolHistory ? 4 : 0)
+    const visible = session.deriveMessages()
+    const snapshots = visible.filter(message => message.source.kind === 'runtime-context')
+    expect(visible.filter(m => m.source.kind === 'user')).toHaveLength(5)
+    expect(events.filter(e => e.type === 'user/message' && e.data.source.kind === 'runtime-context')).toHaveLength(5)
+    expect(snapshots).toHaveLength(trimToolHistory ? 3 : 5)
+    expect(JSON.stringify(snapshots[0])).toContain('alpha')
+    expect(JSON.stringify(snapshots.at(-1))).toContain('beta')
+    expect(visible.filter(m => m.source.kind === 'tool-registry')).toHaveLength(trimToolHistory ? 0 : 2)
+    expect(events.filter(e => e.type === 'developer/message' && e.data.message.source.kind === 'tool-registry')).toHaveLength(2)
+    expect(await offered(ctx, agent)).not.toContain('lookup')
+    await activate()
+    await turn('lookup')
+    expect((await execute(ctx, agent, 'lookup', {})).isError).toBe(false)
+    const messages = session.deriveMessages()
+    const tools = session.requestHeader()?.tools
+    for (const mode of ['in-history', 'addition-only', undefined] as const) {
+      const projected = projectToolUpdates(messages, tools, mode, session.toolHistory())
+      expect(projected.tools?.map(tool => tool.name)).toContain('lookup')
+      expect(projected.messages.some(m => m.source?.kind === 'lazy-tools:retired')).toBe(false)
+    }
+  })
+
+  it('uses both ends of long user messages for ranking without shortening the original text', async () => {
+    const { ctx } = await harness({ defer: ['Defer(*)'] })
+    for (const name of ['weather', 'package', 'archive', 'notebook', 'storage']) {
+      ctx.tools.register(fixture(name, 'Lookup ' + name))
+    }
+    ctx.llm.registerAdapter(['mock'], new class extends LlmAdapter {
+      async *stream(): AsyncIterable<StreamChunk> { yield { type: 'finish', reason: { kind: 'stop' } } }
+    }())
+    const agent = await createAgent(ctx, 'long-intent')
+    const payload = 'data '.repeat(1500)
+    for (const text of ['weather ' + payload, payload + ' notebook']) {
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await agent.whenIdle()
+    }
+    const messages = agent.session.deriveMessages()
+    const snapshots = messages.filter(message => message.source.kind === 'runtime-context')
+    expect(JSON.stringify(snapshots[0])).toContain('Candidates: weather')
+    expect(JSON.stringify(snapshots.at(-1))).toContain('Candidates: notebook')
+    expect(messages.filter(m => m.source.kind === 'user').map(m => m.content[0])).toEqual([
+      { type: 'text', text: 'weather ' + payload },
+      { type: 'text', text: payload + ' notebook' },
+    ])
+  })
+
+  it.each([['graph'], ['old_graph'], ['graph', 'old_graph']].map(denied => ({ denied })))(
+    'respects independent alias permissions when denying $denied', async ({ denied }) => {
+      const { ctx } = await harness({ defer: ['Defer(*)'] })
+      ctx.tools.register(fixture('graph', 'Query timeline'))
+      ctx.tools.register(fixture('old_graph', 'Deprecated alias for graph. Query timeline'))
+      const agent = await createAgent(ctx, 'alias-revoke')
+      const restore = agent.ctx.tools.restrict({ deny: denied })
+      ToolStep.capture(ctx.tools, agent)
+      const names = ['graph', 'old_graph'].filter(name => !denied.includes(name))
+      for (const filter of [{ tool_names: ['graph', 'old_graph'] }, { queries: ['query timeline'] }]) {
+        const result = await execute(ctx, agent, TOOL_SEARCH_NAME, { list: true, ...filter })
+        expect(result).toMatchObject({ value: { matches: names.map(name => ({ name })) } })
+      }
+      for (const toolName of denied) {
+        expect(await execute(ctx, agent, DEFER_EXECUTE_TOOL_NAME, { toolName })).toMatchObject({ value: { status: 'not_found' } })
+        expect((await execute(ctx, agent, toolName, {})).isError).toBe(true)
+      }
+      for (const toolName of names) {
+        expect(await execute(ctx, agent, DEFER_EXECUTE_TOOL_NAME, { toolName })).toMatchObject({ value: { status: 'loaded' } })
+        expect((await execute(ctx, agent, toolName, {})).isError).toBe(false)
+      }
+      restore()
+    },
+  )
+
+  it('does not activate a retired alias by keyword when its current name is already available', async () => {
+    const { ctx } = await harness({ defer: ['old_graph'] })
+    ctx.tools.register(fixture('graph', 'Query timeline'))
+    ctx.tools.register(fixture('old_graph', 'Deprecated alias for graph. Query timeline'))
+    const agent = await createAgent(ctx, 'current-already-loaded')
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent })
+    expect(assembly.contexts.find(section => section.name === 'lazy-tools:catalog')?.text ?? '').not.toContain('old_graph')
+    await execute(ctx, agent, TOOL_SEARCH_NAME, { queries: ['query timeline'] })
+    expect(await offered(ctx, agent)).not.toContain('old_graph')
+    await execute(ctx, agent, TOOL_SEARCH_NAME, { queries: ['old_graph'] })
+    expect(await offered(ctx, agent)).toContain('old_graph')
+  })
+
   it.each([true, false])('keeps the raw events and only replaces stale lookups and older exact duplicates (enabled: %s)', async enabled => {
     const { ctx } = await harness({ defer: ['read'], trimToolHistory: enabled })
     ctx.provide('tokenMeter', { estimateMessage: (m: unknown) => JSON.stringify(m).length })
