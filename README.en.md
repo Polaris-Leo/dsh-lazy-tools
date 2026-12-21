@@ -121,7 +121,7 @@ Install from [npm](https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools).
 Use the profile name that matches your installation.
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.4.0
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.5.0
 ```
 
 Build and link the plugin from your local checkout:
@@ -454,14 +454,20 @@ rechecks the catalog after each turn, including interruptions. Group browsing in
 Check that the active model may receive tool names, shortened descriptions
 and up to 12 parameter names, types, required flags and descriptions.
 Requests have no chat history, argument values, defaults, results or tool
-access. Routes inform browsing and keyword ranking. If the adapter offers `off`, the worker disables reasoning for that request and caps output at 512 tokens. Web shows classified, pending and
-fallback counts for the current eligible set below the latest completed
-turn. No background prompts or replies appear in chat.
+access. Routes inform browsing and keyword ranking. If the adapter offers `off`, the worker disables reasoning for that request and caps output at 512 tokens.
+### Manage classification in plugin settings
+
+Open **Plugins → Lazy tools** and look below the automatic classification switch. No completed turn is required. Progress, the tree and task records stay in settings and add nothing to chat messages, system prompts or tool definitions.
+
+- Expand the **tool catalog** by group and topic. Search names, descriptions or paths and filter by built-in, manual, AI or local origin. The tool count uses distinct names. Agents with different routes or load states can show separate rows for one name. Without an agent, the panel lists registered tools without creating a session. Only the DSH owner can view the panel. Actions also require writable settings.
+- **AI classification** counts eligible definitions per model across live agents. Built-in, manual and resident tools are excluded. Work waits for an available model. The latest 30 batches since startup include time, model, duration, counts and error category.
+- **Refresh tools** checks the current scope. Save edits before choosing **Retry failed** or **Reclassify**. Check the count and models before confirming. Background calls may incur charges. Existing routes remain usable during a rerun and after failures. A failed cache write shows a count of memory-only routes. The next batch retries writing those still in scope.
 
 The cache in `DSH_HOME/lazy-tools/tool-routes.json` holds up to 2,048
 fingerprints and routes keyed by model and definition summary. Definitions beyond the active limit use local groups. Only failures
-retry after two seconds. After a second failure, local routes remain usable
-and a refresh can retry after five minutes. Disabling the feature cancels
+retry after two seconds. After a second failure, existing routes remain usable.
+A refresh can retry automatic classification after five minutes. Failed manual
+jobs require a new confirmation during the current run. Disabling the feature cancels
 queued and in-flight work and restores local routes, preserving the disk cache.
 
 ### Offline classification

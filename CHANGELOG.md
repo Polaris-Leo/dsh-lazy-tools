@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.5.0] - 2026-12-21
+
+### Changed
+
+- Moved background classification status from conversation replies into plugin settings. Inspect progress, search the tool tree by source and see recent batches without starting a chat.
+- Refresh the catalog, retry failures or reclassify eligible tools with confirmation. Keep valid routes available while replacements are pending.
+
+### Fixed
+
+- Restrict classification controls to the owner with writable settings. Confirm only the models receiving a retry. Stop failed manual work after its single retry until explicitly requested again.
+- Distinguish failed and partial batches, flag memory-only routes, retry saving them on subsequent writes and synchronize shared route changes.
+
 ## [0.4.0] - 2026-12-21
 
 - Prefer current tool names over explicit deprecated aliases with equivalent
@@ -273,6 +285,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `defer_execute_tool`, the `tools/pre-execute` guard, and the
   `Defer(...)` / `NoDefer(...)` / `deferToolLoading` configuration surface.
 
+[0.5.0]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.5.0
 [0.4.0]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.4.0
 [0.3.5]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.5
 [0.3.4]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.4

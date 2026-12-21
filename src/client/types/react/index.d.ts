@@ -12,5 +12,6 @@ export function createElement(
   ...children: unknown[]
 ): unknown
 
+export function useRef<T>(initial: T): { current: T }
 export function useEffect(effect: () => void | (() => void), dependencies: readonly unknown[]): void
 export function useState<T>(initial: T): [T, (next: T) => void]

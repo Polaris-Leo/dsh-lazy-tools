@@ -66,9 +66,9 @@ import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { applyDefaultPreset, isGuardTool, resolveDeferConfig, type LazyToolsConfig } from './config.ts'
-import { assignedRoutes, catalogText, localRoute, type ToolRoute } from './catalog.ts'
+import { assignedRoutes, brief, catalogText, localRoute, validRoute, type ToolRoute } from './catalog.ts'
 import { ClassificationAgent } from './classifier.ts'
-import { STATUS_CHANNEL, statusHandler, type StatusHost } from './status.ts'
+import { STATUS_CHANNEL, ownerOnly, statusHandler, type Batch, type Dashboard, type StatusHost, type ToolRow } from './status.ts'
 import { buildTools, type LoadStatus, type ToolsAccess } from './tools.ts'
 import { beforeToolCapture, installMask, readCatalog, type DeferMask } from './dsh-registry.ts'
 import { autoTune, describeOutcome, resolveAutoTuneOptions } from './autotune.ts'
@@ -209,7 +209,6 @@ interface AgentState {
   expired: Set<string>
   turn: number
   trimPending: boolean
-  completedTurn?: number
   activationPolicy?: string
   removePreExecute: (() => void) | undefined
   removeSurface: (() => void)[]
@@ -228,11 +227,13 @@ export function apply(ctx: Context, config: LiveConfig): void {
   const skillCatalogLimit = config.skillCatalogLimit ?? 0
   const idleTurns = config.idleTurns ?? 1
   const assigned = assignedRoutes(config.toolRoutes)
+  const manual = new Set((config.toolRoutes ?? []).filter(rule => validRoute(rule.route)).flatMap(rule => rule.names))
+  const batches: Batch[] = []
   let classifier: ClassificationAgent | undefined
   const routeOf = (tool: ToolSchema) => assigned.get(tool.name) ?? classifier?.lookup(tool) ?? localRoute(tool)
   function updateClassifier() {
     if (config.autoClassify.get()) {
-      classifier ??= new ClassificationAgent(ctx, home ?? process.env.DSH_HOME)
+      classifier ??= new ClassificationAgent(ctx, home ?? process.env.DSH_HOME, batches)
     } else {
       classifier?.dispose()
       classifier = undefined
@@ -240,19 +241,49 @@ export function apply(ctx: Context, config: LiveConfig): void {
   }
   updateClassifier()
 
-  // Browser support is optional. No session content crosses this channel.
-  ctx.inject(['connection', 'webServer'], child => {
+  // Profile settings read the union of reachable definitions. Never create
+  // an agent, send a prompt or mutate a scope to serve a dashboard poll.
+  function dashboard(): Dashboard {
+    const rows = new Map<string, ToolRow>()
+    function add(tool: ToolSchema, load: ToolRow['load']) {
+      const { name } = tool
+      if (isGuardTool(name)) return
+      const source = manual.has(name) ? 'manual' : assigned.has(name) ? 'builtin'
+        : classifier?.lookup(tool) ? 'ai' : 'local'
+      const row: ToolRow = {
+        name, description: brief(tool.description, 160), load, route: routeOf(tool), source,
+        phase: classifier?.phaseOf(tool),
+      }
+      rows.set(JSON.stringify(row), row)
+    }
+    for (const state of states.values()) {
+      const read = () => readCatalog(ctx.tools, state.agent)
+      const { definitions } = state.mask ? state.mask.without(read) : read()
+      const visible = new Set(definitions.map(tool => tool.name))
+      for (const tool of state.catalog) {
+        if (visible.has(tool.name)) add(tool, state.deferredNames.has(tool.name) ? 'deferred'
+          : state.activated.has(tool.name) ? 'active' : 'resident')
+      }
+    }
+    if (!states.size) {
+      for (const tool of ctx.tools.getAll()) add(projectToolSchema(tool, false), 'registered')
+    }
+    return {
+      enabled: !!classifier, live: !!states.size, batches, tools: [...rows.values()],
+      ...(classifier?.summary() ?? {
+        progress: { done: 0, running: 0, pending: 0, failed: 0, capacity: 0 },
+        revision: '', models: [], retryModels: [], unsaved: 0, busy: false,
+      }),
+    }
+  }
+  ctx.inject(['connection', 'webServer', 'settings'], child => {
     const web = child.extend({ webServer: child.get('webServer') })
     const connection = web.get('connection') as StatusHost | undefined
-    connection?.rpc.handle(STATUS_CHANNEL, statusHandler(id => {
-      if (!classifier) return null
-      for (const state of states.values()) {
-        if (state.agent.session.id === id && state.completedTurn !== undefined) {
-          return classifier.status(state.agent, state.completedTurn)
-        }
-      }
-      return null
-    }))
+    const handle = statusHandler(dashboard, () => {
+      for (const state of states.values()) refresh(state)
+    }, op => classifier?.request(op) ?? false)
+    connection?.rpc.handle(STATUS_CHANNEL, ownerOnly(handle, () =>
+      web.settings.writable === true))
   })
 
   /**
@@ -532,9 +563,6 @@ export function apply(ctx: Context, config: LiveConfig): void {
         }
         if (!classifier || event.type !== 'turn/end') return
         const turn = event.data.turn
-        // Keep the status attached to a completed turn. Interrupted turns
-        // must still wake a classifier that yielded to the foreground.
-        if (event.data.reason.kind === 'completed') state.completedTurn = turn
         // Re-read after the host finishes committing the turn. A tool may have
         // appeared during the final dispatch without firing tools/change.
         setImmediate(() => {

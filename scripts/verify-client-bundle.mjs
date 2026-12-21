@@ -176,11 +176,7 @@ check(
   seen.slots.includes('plugins.item') && seen.slots.includes('plugins.bundle.config'),
   seen.slots.join(', '),
 )
-const tail = seen.entries.find(entry => entry.slot === 'conversation.chat.turnTail')
-const props = tail?.inject?.('verification-session')
-check('registers the classification tail with the active session and connection',
-  seen.slots.includes('conversation.chat.turnTail') && tail?.id === 'lazy-tools/classification'
-    && props?.sessionId === 'verification-session' && props.connection === connection && !!props.form)
+check('no chat UI is registered', !seen.slots.some(name => name.startsWith('conversation.')))
 const itemEntry = seen.entries.find((entry) => entry.slot === 'plugins.item')
 const bundleEntry = seen.entries.find((entry) => entry.slot === 'plugins.bundle.config')
 check('registers the official-plugin card by its own id', itemEntry?.id === 'lazy-tools', JSON.stringify(itemEntry ?? null))
@@ -195,6 +191,7 @@ check(
 // over the shared face, so the closures legitimately differ.
 const itemFace = itemEntry?.inject?.()
 const bundleFace = bundleEntry?.inject?.()
+check('settings receive the classification connection', itemFace?.connection === connection && bundleFace?.connection === connection)
 check(
   'shares one controller face across both surfaces',
   itemFace !== undefined && itemFace === bundleFace,

@@ -172,8 +172,7 @@ describe.skipIf(!built)('built client bundle', () => {
     const log = runApply(face)
     expect(log.watched).toEqual(['lazy-tools'])
     expect(log.formFor).toBe('lazy-tools')
-    expect(log.slots).toEqual(['plugins.item', 'plugins.bundle.config', 'conversation.chat.turnTail'])
-    expect(log.entries[2]?.id).toBe('lazy-tools/classification')
+    expect(log.slots).toEqual(['plugins.item', 'plugins.bundle.config'])
     expect(log.dictionaries).toEqual(['settings.lazyTools'])
 
     const [item, bundle] = log.entries

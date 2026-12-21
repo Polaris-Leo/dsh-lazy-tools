@@ -37,12 +37,13 @@ export interface SettingsPresentation {
 /**
  * The slice of the Host settings service this plugin uses.
  *
- * The plugin only ever opts out of the generated form; it never reads or writes
- * settings directly. Values reach it through its own volatile config instead,
+ * Checks write access for classification commands and opts out of the generated
+ * form. Values reach it through its own volatile config instead,
  * which keeps the plugin's behavior identical on a composition that has no
  * settings service at all.
  */
 export interface SettingsService {
+  readonly writable?: boolean
   /**
    * Register the calling plugin instance's page policy.
    * @param presentation - automatic-page policy for this instance.

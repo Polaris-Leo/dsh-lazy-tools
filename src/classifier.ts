@@ -3,7 +3,7 @@
  * No AgentRegistry entries, session events, tool calls or chat history.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, unwatchFile, watchFile } from 'node:fs'
 import { mkdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { dirname, join } from 'node:path'
@@ -11,6 +11,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import { brief, requiredInputs, routeGroups, validRoute } from './catalog.ts'
+import type { Batch, Operation, Phase } from './status.ts'
 import { STORE_DIR_NAME } from './project-config.ts'
 
 declare module '@deepseek-ai/dsh-llm/types' {
@@ -104,6 +105,19 @@ export class ClassificationAgent {
   private disposed = false
   private lastWarning = -Infinity
   private readonly eligible = new Set<string>()
+  private readonly running = new Set<string>()
+  private readonly requested = new Map<string, Operation>()
+  private generation = randomUUID()
+  private readonly unsaved = new Set<string>()
+
+  // A sibling Web process may replace a route for this profile. Watch the
+  // atomic rename without polling the filesystem in the foreground path.
+  private readonly syncCache = () => {
+    if (this.disposed) return
+    for (const [key, route] of loadCache(this.path)) {
+      if (this.cache.has(key) && !this.unsaved.has(key)) this.cache.set(key, route)
+    }
+  }
 
   // Bound the active working set too. Evicting a still-eligible definition
   // would cause perpetual reclassification on profiles above the limit.
@@ -118,29 +132,80 @@ export class ClassificationAgent {
     for (const key of this.failures.keys()) {
       if (!this.eligible.has(key)) this.failures.delete(key)
     }
+    for (const key of this.requested.keys()) {
+      if (!this.eligible.has(key)) this.requested.delete(key)
+    }
     for (const key of this.eligible) {
-      if (!this.cache.has(key)) {
+      if (this.needsRoute(key)) {
         this.schedule()
         break
       }
     }
   }
 
-  constructor(private readonly ctx: Context, home?: string) {
+  constructor(private readonly ctx: Context, home?: string, private readonly batches: Batch[] = []) {
     if (home) this.path = join(home, STORE_DIR_NAME, 'tool-routes.json')
     this.cache = loadCache(this.path)
+    if (this.path) watchFile(this.path, { persistent: false, interval: 2000 }, this.syncCache)
   }
 
-  status(agent: Agent, turn: number) {
-    const scope = this.scopes.get(agent)
-    if (!scope) return null
-    let classified = 0
-    let fallback = 0
-    for (const { key } of scope.entries) {
-      if (this.cache.has(key)) classified++
-      else if (!this.eligible.has(key) || (this.failures.get(key)?.count ?? 0) >= 2) fallback++
+  private needsRoute(key: string) {
+    return this.requested.has(key) || (!this.cache.has(key) && this.failures.get(key)?.retryAt !== Infinity)
+  }
+
+  // A failed replacement can still have a usable, older route in cache.
+  // Keep it addressable for retry without counting it as queued work.
+  private phase(key: string): Phase {
+    if (this.running.has(key)) return 'running'
+    if (!this.eligible.has(key)) return 'capacity'
+    if ((this.failures.get(key)?.count ?? 0) >= 2) return 'failed'
+    return this.needsRoute(key) ? 'pending' : 'done'
+  }
+
+  phaseOf(tool: ToolSchema) {
+    const key = this.keys.get(tool)
+    return key && this.scopes.size ? this.phase(key) : undefined
+  }
+
+  summary() {
+    const models = new Set<string>()
+    const retryModels = new Set<string>()
+    let unsaved = 0
+    const progress: Record<Phase, number> = { done: 0, running: 0, pending: 0, failed: 0, capacity: 0 }
+    const entries = new Set<string>()
+    const hash = createHash('sha256').update(this.generation)
+    for (const scope of this.scopes.values()) {
+      const model = scope.provider + '/' + scope.model
+      for (const { key } of scope.entries) {
+        if (entries.has(key)) continue
+        entries.add(key)
+        const phase = this.phase(key)
+        if (this.eligible.has(key)) {
+          models.add(model)
+          if (phase === 'failed') retryModels.add(model)
+        }
+        if (this.unsaved.has(key)) unsaved++
+        hash.update(key).update(phase)
+        progress[phase]++
+      }
     }
-    return { turn, classified, pending: scope.entries.length - classified - fallback, fallback }
+    return { progress, models: [...models], retryModels: [...retryModels], unsaved, revision: hash.digest('hex'), busy: !!this.pending || progress.pending > 0 }
+  }
+
+  request(op: Operation) {
+    if (this.disposed || this.summary().busy) return false
+    let count = 0
+    for (const key of this.eligible) {
+      if (op === 'retry' && this.phase(key) !== 'failed') continue
+      // Keep serving the last valid route until a replacement succeeds.
+      this.requested.set(key, op)
+      this.failures.delete(key)
+      count++
+    }
+    if (!count) return false
+    this.generation = randomUUID()
+    this.schedule()
+    return true
   }
 
   lookup(tool: ToolSchema): string | undefined {
@@ -171,6 +236,7 @@ export class ClassificationAgent {
 
   dispose() {
     this.disposed = true
+    if (this.path) unwatchFile(this.path, this.syncCache)
     clearTimeout(this.timer)
     this.scopes.clear()
     this.pending?.abort()
@@ -197,7 +263,7 @@ export class ClassificationAgent {
       const target = agent.model.current()
       if (scope.provider !== target?.provider || scope.model !== target.model) continue
       const batch = scope.entries.filter(({ key }) => {
-        if (this.cache.has(key) || !this.eligible.has(key)) return false
+        if (!this.needsRoute(key) || !this.eligible.has(key)) return false
         const failure = this.failures.get(key)
         if (!failure || failure.retryAt <= now) return true
         if (failure.count === 1) nextRetry = Math.min(nextRetry, failure.retryAt)
@@ -206,10 +272,19 @@ export class ClassificationAgent {
       if (!batch.length) continue
       const controller = this.pending = new AbortController()
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)])
+      const task: Batch = {
+        started: Date.now(), model: scope.provider + '/' + scope.model,
+        reason: this.requested.get(batch[0].key) ?? 'auto', size: batch.length, succeeded: 0,
+      }
+      this.batches.unshift(task)
+      this.batches.length = Math.min(this.batches.length, 30)
+      for (const entry of batch) this.running.add(entry.key)
       let result: Record<string, unknown> = {}
       try {
         result = await this.classify(scope, batch, signal)
-      } catch { /* Provider errors and invalid responses leave all local routes usable. */ }
+      } catch (error) {
+        task.error = signal.aborted ? 'timeout' : error instanceof SyntaxError ? 'invalid' : 'provider'
+      }
       try {
         if (controller.signal.aborted || this.disposed) return
         const selected = agent.model.current()
@@ -219,29 +294,58 @@ export class ClassificationAgent {
         const liveKeys = new Set(current.entries.map(e => e.key))
         const changed = new Map<string, string>()
         for (const [i, { key }] of batch.entries()) {
-          if (!liveKeys.has(key) || !this.eligible.has(key)) continue
+          if (!liveKeys.has(key) || !this.eligible.has(key)) {
+            task.error = 'cancelled'
+            continue
+          }
           const route = result?.[String(i)]
           if (!signal.aborted && validRoute(route)) {
             if (this.cache.size >= CACHE_LIMIT && !this.cache.has(key)) {
               const stale = [...this.cache.keys()].find(candidate => !this.eligible.has(candidate))
-              if (stale) this.cache.delete(stale)
+              if (stale) {
+                this.cache.delete(stale)
+                this.unsaved.delete(stale)
+              }
             }
             this.cache.set(key, route)
             this.failures.delete(key)
             changed.set(key, route)
+            if (this.path) this.unsaved.add(key)
+            this.requested.delete(key)
+            task.succeeded++
           } else {
+            task.error ??= signal.aborted ? 'timeout' : 'invalid'
             const count = (this.failures.get(key)?.count ?? 0) + 1
             if (count >= 2 && Date.now() - this.lastWarning >= 60_000) {
               this.lastWarning = Date.now()
               this.ctx.logger.warn('lazy-tools: repeated classification failure, using local routes')
             }
-            this.failures.set(key, { count, retryAt: Date.now() + (count === 1 ? 2000 : 300_000) })
+            // A confirmed manual job permits one retry. Never replay it on
+            // later catalog refreshes. A new confirmation clears the failure.
+            const manualFinished = count >= 2 && this.requested.delete(key)
+            const retryAt = manualFinished ? Infinity : Date.now() + (count === 1 ? 2000 : 300_000)
+            this.failures.set(key, { count, retryAt })
           }
         }
         if (changed.size && this.path) {
-          await persist(this.path, changed).catch(() => this.ctx.logger.warn('lazy-tools: could not persist tool routes'))
+          // Retry memory-only routes on the next write, without another model call.
+          for (const key of this.unsaved) {
+            const value = this.cache.get(key)
+            if (value && this.eligible.has(key)) changed.set(key, value)
+          }
+          try {
+            await persist(this.path, changed)
+            for (const key of changed.keys()) this.unsaved.delete(key)
+            this.syncCache()
+          } catch {
+            task.error = 'storage'
+            this.ctx.logger.warn('lazy-tools: could not persist tool routes')
+          }
         }
       } finally {
+        if (controller.signal.aborted || (!task.error && task.succeeded !== task.size)) task.error = 'cancelled'
+        task.duration = Date.now() - task.started
+        this.running.clear()
         this.pending = undefined
         this.schedule()
       }

@@ -4,7 +4,7 @@
  * The client bundle resolves these as *externals* against the module table the
  * shell seeds, so they are real runtime imports. What they are not is a build
  * dependency: this package ships a Host-facing plugin, and making it depend on
- * five `@deepseek-ai/dsh-client-*` packages would force every headless consumer
+ * four `@deepseek-ai/dsh-client-*` packages would force every headless consumer
  * to install the entire browser stack for a page it will never render.
  *
  * So the handful of members this page uses are declared here, deliberately
@@ -195,7 +195,7 @@ export interface SlotRegistrationOptions {
   /** Dictionary namespace this entry's copy comes from. */
   locale?: string
   /** Build the business props the component receives. */
-  inject?: (sessionId?: unknown) => object
+  inject?: () => object
 }
 
 declare module '@deepseek-ai/cordis' {
