@@ -201,6 +201,63 @@ async function mountPresetScope(ctx: Context, agent: Agent, tools: string[]) {
 }
 
 describe('deferred tool loading', () => {
+  it('withholds ambiguous suggestions while preserving both routes through search', async () => {
+    const { ctx } = await harness({ defer: ['seat_*'] })
+    for (let i = 0; i < 7; i++) ctx.tools.register(fixture('seat_' + i, 'Find room capacity'))
+    const agent = await createAgent(ctx, 'ambiguous')
+    let first = ''
+    ctx.llm.registerAdapter(['mock'], new class extends LlmAdapter {
+      async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+        first = JSON.stringify(options.messages)
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+    }())
+    agent.followup(createUserMessage({
+      source: { kind: 'user' }, content: [{ type: 'text', text: 'room capacity' }],
+    }))
+    await agent.whenIdle()
+    expect(first).toContain('other=7')
+    expect(first).not.toContain('seat_0')
+    const preview = await execute(ctx, agent, TOOL_SEARCH_NAME, { list: true, queries: ['room capacity'], top_k: 2 })
+    expect(preview.isError ? undefined : preview.value).toMatchObject({
+      matches: [{ name: 'seat_0' }, { name: 'seat_1' }], remainingDeferred: 7,
+    })
+  })
+
+  it('expands only the chosen branch, keeps private names out and allows exact shortcuts', async () => {
+    const { ctx } = await harness({
+      defer: ['Defer(*)'],
+      noDefer: [],
+      toolRoutes: [
+        { route: 'files/archive', names: ['alpha', 'beta', 'invisible'] },
+        { route: 'files/unsafe<mark>', names: ['read'] },
+      ],
+    })
+    for (const name of ['glob', 'grep', 'edit', 'write', 'read', 'alpha', 'beta']) {
+      ctx.tools.register(fixture(name, 'Example operation.'))
+    }
+    const agent = await createAgent(ctx, 'branch')
+    const browse = async (group: string) => {
+      const result = await execute(ctx, agent, TOOL_SEARCH_NAME, { group })
+      if (result.isError) throw new Error(result.error.message)
+      return result.value
+    }
+    expect(await browse('/')).toMatchObject({ groups: ['files'], matches: [] })
+    const level = await browse('files')
+    expect(level).toMatchObject({
+      groups: ['files/archive', 'files/edit', 'files/read', 'files/search'], matches: [], remainingDeferred: 7,
+    })
+    expect(JSON.stringify(level)).not.toContain('invisible')
+    expect(await browse('files/archive')).toMatchObject({ matches: [{ name: 'alpha' }, { name: 'beta' }] })
+    expect(await browse('files/search')).toMatchObject({ matches: [{ name: 'glob' }, { name: 'grep' }] })
+    expect(await offered(ctx, agent)).not.toContain('glob')
+    await execute(ctx, agent, DEFER_EXECUTE_TOOL_NAME, { toolName: 'grep' })
+    expect(await offered(ctx, agent)).toContain('grep')
+    expect(await browse('files/search')).toMatchObject({ matches: [
+      { name: 'glob', status: 'deferred' }, { name: 'grep', status: 'already_loaded' },
+    ] })
+  })
+
   it('uses the first user request to rank large catalogs without loading suggestions', async () => {
     const { ctx } = await harness({ defer: ['queue_*', 'doc_*'] })
     for (let i = 0; i < 60; i++) ctx.tools.register(fixture('doc_' + i, 'Read a document from the archive.'))
@@ -228,7 +285,8 @@ describe('deferred tool loading', () => {
     expect(first).toContain('document archive')
     const context = await ctx.systemPrompt.assemble({ scope: agent })
     const index = context.contexts.find(entry => entry.name === 'lazy-tools:catalog')!.text
-    expect(index.length).toBeLessThanOrEqual(1536)
+    expect(index.length).toBeLessThanOrEqual(480)
+    expect(index).not.toContain('queue_list')
     expect(index).not.toContain('</system-reminder>')
     const listed = await execute(ctx, agent, TOOL_SEARCH_NAME, { list: true, group: 'jobs' })
     expect(listed.isError ? undefined : listed.value).toMatchObject({

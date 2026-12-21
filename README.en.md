@@ -40,10 +40,18 @@ active while deferring the rest, so every project converges on the set that fits
 it.
 
 The model's tool list carries full schemas for resident and activated tools.
-The DSH runtime context lists exact names and up to 72 characters of purpose
-per on-demand tool, within 1536 UTF-16 code units. If the full list would
-overflow, the context shows group counts, keywords and up to three suggestions for the
-current user request. Grouping and ranking use local heuristics.
+The DSH runtime index is capped at 480 UTF-16 code units. Up to four
+on-demand tools appear with exact names and summaries of up to 60 characters
+if all rows fit. Larger indexes show group counts, keywords and at most one
+local suggestion for this request. A tie produces no automatic suggestion.
+
+Browse with `tool_search({group:"/"})`, then `group:"files"`. Groups with more
+than five tools and multiple topics first show paths like `files/search`.
+Pass that path as the group to see tools, status and required input names.
+Small or single-topic groups skip the intermediate step. Group pages hold
+five items. A group name cannot activate a tool. Search by capability or
+activate an exact name to skip browsing. Each query loads the top match by
+default. Previews return up to five matches per query. Set `top_k` to override.
 
 For example, to read the output of a background job, preview descriptions and
 required inputs with `tool_search({list:true, queries:["background job output"]})`
@@ -170,6 +178,7 @@ CodeBuddy-style syntax:
 | `autoTuneWindowDays` | `number` | `30` | Length of the history window in days. |
 | `autoTuneTopN` | `number` | `20` | How many of the most-used tools stay active. |
 | `autoTuneMinSamples` | `number` | `200` | In-window calls required before the configuration may be rewritten. |
+| `toolRoutes` | route array | `[]` | Offline browsing assignments. Restart the profile to apply. |
 | `skillCatalogLimit` | nonnegative integer | `0` | Maximum entries in the compact skill catalog. `0` keeps the DSH catalog. |
 
 Modifiers are case-insensitive (`defer(bash)` ≡ `Defer(bash)`). Precedence
@@ -411,6 +420,27 @@ config:
 | Activation | Matched tools are recorded in the agent's activation set and appear in the tool list — directly callable — from the next model request. |
 | Resolving the effective config | When auto-tuning is enabled, a saved project ranking for the agent's `cwd` overrides the global rules. Otherwise, the global rules apply. Saved rankings are read during installation and can apply on the first request. |
 | Auto-tuning | On session start (at most once per project per day) scans that project's history in the background, writes the top-ranked tools to the per-project store, and immediately re-ranks that project's agents. |
+
+### Offline classification
+
+A DSH agent with no tools classified the rc.4 standard catalog once from
+names and short descriptions. The reviewed routes ship with the plugin.
+New tools use local heuristics. Classification at runtime makes no model calls
+and sends no catalog data. For custom deployments, ask a trusted agent to
+group approved metadata by capability with each name appearing once. Review
+its output before adding entries under the `lazy-tools` config.
+
+```yaml
+toolRoutes:
+  - route: files/archive
+    names: [archive_find, archive_read]
+```
+
+Roots are `files`, `jobs`, `agents`, `planning`, `communication`, `development`,
+`media`, `web`, `data` and `other`. Topics start with a lowercase letter and
+use up to 24 lowercase ASCII letters, digits, underscores or hyphens.
+Invalid paths are ignored. The last valid assignment wins. Routing does
+not grant access or change activation policy.
 
 ### Flow
 

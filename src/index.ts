@@ -66,7 +66,7 @@ import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { applyDefaultPreset, isGuardTool, resolveDeferConfig, type LazyToolsConfig } from './config.ts'
-import { catalogText } from './catalog.ts'
+import { catalogText, createRouter, type ToolRoute } from './catalog.ts'
 import { buildTools, type LoadStatus, type ToolsAccess } from './tools.ts'
 import { beforeToolCapture, installMask, readCatalog, type DeferMask } from './dsh-registry.ts'
 import { autoTune, describeOutcome, resolveAutoTuneOptions } from './autotune.ts'
@@ -102,7 +102,11 @@ export interface Config {
   autoTuneMinSamples?: number
   /** Maximum entries in the initial skill catalog. Zero leaves the host catalog intact. */
   skillCatalogLimit?: number
+  /** Reviewed, offline group/topic assignments for the current deployment. */
+  toolRoutes?: ToolRoute[]
 }
+
+const routeSchema: z<ToolRoute> = z.object({ route: z.string().default(''), names: z.array(z.string()).default([]) })
 
 /**
  * Schemastery validation and defaults for {@link Config}.
@@ -138,6 +142,7 @@ export const Config = z.object({
   autoTuneWindowDays: z.number().default(DEFAULT_WINDOW_DAYS).volatile(),
   autoTuneTopN: z.number().default(DEFAULT_TOP_N).volatile(),
   autoTuneMinSamples: z.number().default(DEFAULT_MIN_SAMPLES).volatile(),
+  toolRoutes: z.array(routeSchema).default([]),
   skillCatalogLimit: z.number().step(1).min(0).default(0),
 })
 
@@ -145,8 +150,8 @@ export const Config = z.object({
  * The catalog limit is read at mount. The settings fields are live references.
  */
 export type LiveConfig = {
-  [K in Exclude<keyof Config, 'skillCatalogLimit'>]: { get(): Exclude<Config[K], undefined> }
-} & Pick<Config, 'skillCatalogLimit'>
+  [K in Exclude<keyof Config, 'skillCatalogLimit' | 'toolRoutes'>]: { get(): Exclude<Config[K], undefined> }
+} & Pick<Config, 'skillCatalogLimit' | 'toolRoutes'>
 
 /** Render one thrown value for a log line. */
 function errorMessage(error: unknown): string {
@@ -202,6 +207,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
   const states = new Map<Agent, AgentState>()
   const home = ctx.get('profileContext')?.home
   const skillCatalogLimit = config.skillCatalogLimit ?? 0
+  const routeOf = createRouter(config.toolRoutes)
   /**
    * Depth of registry mutations this plugin is performing itself. Every mask
    * swap fires `tools/change`; re-ranking from inside our own swap would loop.
@@ -390,6 +396,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
       // AgentToolRegistry.set() can change the reachable set silently (e.g. Office).
       // Re-read the scoped registry once per discovery call, before any activation.
       refresh: () => refresh(state),
+      routeOf,
       get catalog() { return state.catalog },
       get deferredNames() { return state.deferredNames },
       get activated() { return state.activated },
@@ -449,7 +456,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
         text: ({ scope }) => {
           if (scope !== agent || !state.catalog.some(tool => tool.name === TOOL_SEARCH_NAME)) return ''
           const pool = state.catalog.filter(tool => state.deferredNames.has(tool.name) || state.activated.has(tool.name))
-          return catalogText(pool, task)
+          return catalogText(pool, task, routeOf)
         },
       }))
       if (Number.isSafeInteger(skillCatalogLimit) && skillCatalogLimit > 0) {

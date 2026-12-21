@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
-- Show scoped on-demand tool summaries or, for larger catalogs, group counts
-  and local suggestions. Preview matches and required inputs without activation.
+- Browse scoped tools by group and topic. Keep the initial index within 480
+  UTF-16 code units, with up to one local suggestion for larger catalogs.
+  Support reviewed offline toolRoutes and read-only previews of required inputs.
+- Load one result per keyword query by default. Use top_k for broader
+  activation. Read-only queries still preview five alternatives by default.
 - Refresh silently added tools before capturing the next tool declaration.
 
 ## [0.3.5] - 2026-12-21

@@ -86,6 +86,7 @@ describe('config schema', () => {
       'defer',
       'noDefer',
       'skillCatalogLimit',
+      'toolRoutes',
     ])
   })
 

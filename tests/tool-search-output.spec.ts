@@ -56,7 +56,31 @@ describe('tool_search model-facing result text', () => {
     for (const status of ['loaded', 'already_loaded']) {
       expect(text(await activate('queue_log'))).toContain(status + '. If needed, call it directly next step')
     }
-    expect(text(await activate('missing'))).toContain('not_found. Check available names')
+    expect(text(await activate('missing'))).toContain('not_found. Search by capability')
+  })
+
+  it('previews alternatives but loads only the best match by default', async () => {
+    const { ctx, agent } = await harness()
+    ctx.tools.register(fixture('stock_available', 'Read remaining stock.'))
+    ctx.tools.register(fixture('stock_used', 'Read consumed stock.'))
+    const query = { queries: ['remaining stock'] }
+    const preview = await execute(ctx, agent, { ...query, list: true })
+    expect(preview.isError ? undefined : preview.value).toMatchObject({
+      matches: [{ name: 'stock_available' }, { name: 'stock_used' }], remainingDeferred: 2,
+    })
+    const loaded = await execute(ctx, agent, query)
+    expect(loaded.isError ? undefined : loaded.value).toMatchObject({
+      matches: [{ name: 'stock_available', status: 'loaded' }], remainingDeferred: 1,
+    })
+    expect(ctx.tools.getAll(agent).map(tool => tool.name)).not.toContain('stock_used')
+  })
+
+  it('gives the same current-directory pattern hint on both activation paths', async () => {
+    const { ctx, agent } = await harness()
+    ctx.tools.register(fixture('glob', 'Match file paths.'))
+    const search = await execute(ctx, agent, { tool_names: ['glob'] })
+    const exact = await executeTool(ctx, agent, 'defer_execute_tool', { toolName: 'glob' })
+    for (const result of [search, exact]) expect(text(result)).toContain('without a ./ prefix')
   })
 
   it('previews a Chinese capability query with required inputs without activating matches', async () => {
@@ -85,8 +109,14 @@ describe('tool_search model-facing result text', () => {
     ctx.tools.register(fixture('read', 'Active fixture.'))
     const assembly = await ctx.systemPrompt.assemble({ scope: agent })
     const preview = assembly.contexts.find(({ name }) => name === 'lazy-tools:catalog')?.text
-    for (const name of names) expect(preview).toContain(name)
-    expect(preview).toContain('Deferred fixture.')
+    expect(preview).toContain('other=15')
+    for (const name of names) expect(preview).not.toContain(name)
+    const branch = await execute(ctx, agent, { group: 'other' })
+    expect(branch.isError ? undefined : branch.value).toMatchObject({ nextAfter: names[4] })
+    const continuation = await execute(ctx, agent, { group: 'other', after: names[4] })
+    expect(continuation.isError ? undefined : continuation.value).toMatchObject({
+      matches: names.slice(5, 10).map(name => ({ name, status: 'deferred' })),
+    })
 
     const first = await execute(ctx, agent, { list: true })
     expect(first.isError ? undefined : first.value).toMatchObject({
