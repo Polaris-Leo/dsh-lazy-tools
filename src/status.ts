@@ -9,7 +9,7 @@ export interface Batch {
   reason: 'auto' | Operation
   size: number
   succeeded: number
-  error?: 'provider' | 'timeout' | 'invalid' | 'cancelled' | 'storage'
+  error?: 'provider' | 'timeout' | 'invalid' | 'empty' | 'truncated' | 'missing' | 'invalidRoute' | 'cancelled' | 'storage'
 }
 export interface ToolRow {
   name: string

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Fixed
+
+- Handle wrapped classification JSON and explicit ID lists from different models,
+  retry unresolved definitions with clearer instructions, and distinguish model
+  request failures and truncated responses from invalid routes in batch history.
+
 ## [0.5.1] - 2026-12-21
 
 ### Changed

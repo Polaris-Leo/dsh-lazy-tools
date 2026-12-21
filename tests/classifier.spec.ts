@@ -23,7 +23,8 @@ function owner() {
   return { agent: state as unknown as Agent, target, state }
 }
 
-function setup(answers: (string | Promise<string>)[], efforts?: string[], home?: string) {
+type Answer = string | Promise<string> | { text: string; finish: string }
+function setup(answers: Answer[], efforts?: string[], home?: string) {
   const requests: GenerateOptions[] = []
   const ctx = {
     logger: { warn: vi.fn() },
@@ -31,9 +32,10 @@ function setup(answers: (string | Promise<string>)[], efforts?: string[], home?:
       ...(efforts && { resolveModelInfo: async () => ({ reasoning: { efforts: efforts.map(id => ({ id })) } }) }),
       async *stream(options: GenerateOptions) {
         requests.push(options)
-        const text = await answers.shift()
+        const answer = await answers.shift()
+        const { text, finish } = typeof answer === 'object' ? answer : { text: answer ?? '', finish: 'stop' }
         yield { type: 'block-end', block: { type: 'text', text } }
-        yield { type: 'finish', reason: { kind: 'stop' } }
+        yield { type: 'finish', reason: { kind: finish } }
       },
     },
   }
@@ -58,6 +60,13 @@ describe('background classification', () => {
     expect(JSON.parse(block.text)[0].fields).toEqual([['table', 'string', true, 'Which table']])
   })
 
+  it('uses a supported low reasoning effort with room for reasoning tokens', async () => {
+    const { worker, requests } = setup(['{"0":"files/read"}'], ['low', 'medium', 'high'])
+    worker.observe(owner().agent, [tool('docs')])
+    await vi.advanceTimersByTimeAsync(200)
+    expect(requests[0]).toMatchObject({ reasoningEffort: 'low', maxTokens: 4096 })
+  })
+
   it('coalesces eligible scopes, limits each batch and projects parameter metadata', async () => {
     const first = JSON.stringify(Object.fromEntries(Array.from({ length: 8 }, (_, i) => [i, 'data/query'])))
     const { worker, requests } = setup([first, '{"0":"files/read"}'])
@@ -74,6 +83,84 @@ describe('background classification', () => {
     expect(prompt).not.toContain('test_8')
     expect(worker.lookup(tools[8])).toBe('files/read')
     expect(worker.summary().progress).toMatchObject({ done: 9, pending: 0, failed: 0 })
+  })
+
+  it.each([
+    '结果如下：\n```JSON\n{"0":" Files / Read ","1":"data/Query Records"}\n```',
+    '<think>{"0":"web/guess"}</think>\n{"routes":{"1":"data/query_records","0":"files/read"}}',
+    '{"results":[{"id":"1","group":"data","topic":"query_records"},{"id":0,"route":"files/read"}]}',
+    '[{"id":1,"route":"data/query_records"},{"id":0,"route":"files/read"}]',
+  ])('accepts unambiguous model variants without extra requests (%#)', async answer => {
+    const { worker, requests, batches } = setup([answer])
+    const items = [tool('read_docs'), tool('records')]
+    worker.observe(owner().agent, items)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(items.map(t => worker.lookup(t))).toEqual(['files/read', 'data/query_records'])
+    expect(requests).toHaveLength(1)
+    expect(batches[0].error).toBeUndefined()
+    expect(requests[0].system).toContain('"0", "1"')
+  })
+
+  it.each([
+    '{"1":"files/read","2":"data/query"}',
+    '{"0":"files/read","0":"web/search"}',
+    '[{"id":0,"route":"files/read"},{"id":0,"route":"web/search"}]',
+    '["files/read"]',
+    'Example {"0":"files/read"} Answer {"1":"data/query"}',
+    '<think>{"0":"files/read"}',
+    '{"0":"unknown/topic","1":"data/fetch; execute"}',
+  ])('never guesses ambiguous mappings or accepts unsafe paths (%#)', async answer => {
+    const { worker } = setup([answer])
+    worker.observe(owner().agent, [tool('a'), tool('b')])
+    await vi.advanceTimersByTimeAsync(200)
+    expect(worker.summary().progress.done).toBe(0)
+  })
+
+  it.each([
+    ['error', 'provider'], ['aborted', 'cancelled'], ['max-tokens', 'truncated'],
+  ])('discards unfinished results and distinguishes %s', async (finish, error) => {
+    const { worker, batches } = setup([{ text: '{"0":"files/read"}', finish }])
+    worker.observe(owner().agent, [tool('a')])
+    await vi.advanceTimersByTimeAsync(200)
+    expect(batches[0]).toMatchObject({ error, succeeded: 0 })
+  })
+
+  it.each([
+    ['', 'empty'], ['x'.repeat(4097), 'truncated'], ['not JSON', 'invalid'],
+    ['{}', 'missing'], ['{"0":"bad/path"}', 'invalidRoute'],
+  ])('identifies unusable outputs without exposing them (%#)', async (answer, error) => {
+    const { worker, batches } = setup([answer])
+    worker.observe(owner().agent, [tool('a')])
+    await vi.advanceTimersByTimeAsync(200)
+    expect(batches[0]).toMatchObject({ error, succeeded: 0 })
+  })
+
+  it('retries only missing ids with fresh instructions and no previous answer', async () => {
+    const { worker, requests, batches } = setup(['Final answer: {"1":"data/query"}', '{"0":"files/read"}'])
+    const tools = [tool('docs'), tool('records')]
+    worker.observe(owner().agent, tools)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(batches[1]).toMatchObject({ error: 'missing', succeeded: 1 })
+    expect(requests).toHaveLength(2)
+    expect(requests[1].system).toContain('Retry')
+    expect(JSON.stringify(requests[1])).not.toContain('Final answer')
+    expect(JSON.stringify(requests[1].messages)).not.toContain('records"')
+    expect(tools.map(t => worker.lookup(t))).toEqual(['files/read', 'data/query'])
+  })
+
+  it.each(['error', 'max-tokens', 'stop'])('recovers a failed batch of eight after %s in one retry', async finish => {
+    const tools = Array.from({ length: 8 }, (_, i) => tool('test_' + i))
+    const routes = Object.fromEntries(tools.map((_, i) => [i, 'data/topic' + i]))
+    const { worker, requests, batches } = setup([
+      { text: finish === 'stop' ? 'unusable' : JSON.stringify(routes), finish },
+      'Here are the results: ' + JSON.stringify(routes),
+    ])
+    worker.observe(owner().agent, tools)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(batches.map(b => b.succeeded)).toEqual([8, 0])
+    expect(requests).toHaveLength(2)
+    expect(requests[1].system).toContain('Retry')
+    expect(tools.map(t => worker.lookup(t))).toEqual(Object.values(routes))
   })
 
   it('rejects injected routes, retries only gaps and lets new tools bypass backoff', async () => {
@@ -132,7 +219,7 @@ describe('background classification', () => {
 
   it('caps active classifications without endlessly cycling through evicted routes', async () => {
     const result = JSON.stringify(Object.fromEntries(Array.from({ length: 8 }, (_, i) => [i, 'data/query'])))
-    const { worker, requests } = setup(Array(257).fill(result))
+    const { worker, requests } = setup([...Array(256).fill(result), '{"0":"data/query"}'])
     const { agent } = owner()
     const tools = Array.from({ length: 2049 }, (_, i) => tool('test_' + i))
     worker.observe(agent, tools)
