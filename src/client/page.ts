@@ -20,7 +20,7 @@
 import { createElement } from 'react'
 import { ClassificationPanel } from './classification-panel.ts'
 import type { StatusClient } from '../status.ts'
-import { SettingsForm, SettingsValueField, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, SettingsForm, SettingsValueField, Switch, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 
 import type { LazyToolsPageFace, LazyToolsProjection } from './controller.ts'
 
@@ -38,53 +38,7 @@ import type { LazyToolsPageFace, LazyToolsProjection } from './controller.ts'
  * renderer dependency through the slot declaration would leak test concerns into
  * the production registration.
  */
-export const primitives = { SettingsForm, SettingsValueField, Switch, Tag }
-
-/** Inline layout for the boolean row, using the same tokens and rhythm as the value fields. */
-const switchStyles = {
-  field: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: '6px',
-    padding: '12px 0',
-    borderTop: '0.5px solid var(--dsw-alias-border-l2)',
-    borderBottom: '0.5px solid var(--dsw-alias-border-l2)',
-  },
-  head: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '8px',
-    minWidth: 0,
-  },
-  label: {
-    flex: '1 1 auto',
-    minWidth: 0,
-    fontSize: '13px',
-    fontWeight: 500,
-    lineHeight: 1.5,
-    color: 'var(--dsw-alias-label-primary)',
-  },
-  badges: {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: '8px',
-  },
-  reset: {
-    border: 'none',
-    background: 'none',
-    padding: 0,
-    font: 'inherit',
-    fontSize: '12px',
-    lineHeight: 1.5,
-    color: 'var(--dsw-alias-label-secondary)',
-  },
-  hint: {
-    margin: 0,
-    fontSize: '12px',
-    lineHeight: 1.5,
-    color: 'var(--dsw-alias-label-tertiary)',
-  },
-} as const
+export const primitives = { Button, SettingsForm, SettingsValueField, Switch, Tag }
 
 /** Props for the boolean row this page renders with the host's Switch primitive. */
 interface SettingsSwitchFieldProps {
@@ -111,30 +65,25 @@ interface SettingsSwitchFieldProps {
  * @returns the labelled switch row.
  */
 function SettingsSwitchField(props: SettingsSwitchFieldProps): unknown {
-  const { Switch: SwitchControl, Tag: Badge } = primitives
+  const { Button: Reset, Switch: SwitchControl, Tag: Badge } = primitives
   const { id, label, hint, text, overridden, overriddenLabel, resetLabel, disabled, onEdit, onReset } = props
   const hintId = `${id}-hint`
   const checked = text === 'true'
   return createElement(
     'div',
-    { style: switchStyles.field },
+    { className: 'lazyTools-field' },
     createElement(
       'div',
-      { style: switchStyles.head },
-      createElement('span', { style: switchStyles.label }, label),
+      { className: 'lazyTools-head' },
+      createElement('span', { className: 'lazyTools-label' }, label),
       overridden
         ? createElement(
             'span',
-            { style: switchStyles.badges },
+            { className: 'lazyTools-badges' },
             createElement(Badge, { tone: 'neutral' }, overriddenLabel),
             createElement(
-              'button',
-              {
-                type: 'button',
-                disabled,
-                onClick: onReset,
-                style: { ...switchStyles.reset, cursor: disabled ? 'default' : 'pointer' },
-              },
+              Reset,
+              { variant: 'ghost', size: 'sm', disabled, onClick: onReset },
               resetLabel,
             ),
           )
@@ -147,7 +96,7 @@ function SettingsSwitchField(props: SettingsSwitchFieldProps): unknown {
         onChange: (next: boolean) => { onEdit(next ? 'true' : 'false') },
       }),
     ),
-    createElement('p', { id: hintId, style: switchStyles.hint }, hint),
+    createElement('p', { id: hintId, className: 'lazyTools-hint' }, hint),
   )
 }
 

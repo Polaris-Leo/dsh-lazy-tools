@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.5.1] - 2026-12-21
+
+### Changed
+
+- Use DSH controls and theme tokens for classification, filtering, confirmations
+  and switch resets. Let the browser module loader manage the settings stylesheet.
+- Align the search and source controls at 32px across light and dark themes.
+
 ## [0.5.0] - 2026-12-21
 
 ### Changed
@@ -285,6 +293,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `defer_execute_tool`, the `tools/pre-execute` guard, and the
   `Defer(...)` / `NoDefer(...)` / `deferToolLoading` configuration surface.
 
+[0.5.1]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.5.1
 [0.5.0]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.5.0
 [0.4.0]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.4.0
 [0.3.5]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.5

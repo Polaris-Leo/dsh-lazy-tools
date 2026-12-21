@@ -67,11 +67,13 @@ if (failures.length > 0) {
 // --- Bundle: the runtime contract the kernel enforces ---------------------
 const bundle = readFileSync(bundlePath, 'utf8')
 const registry = new Map()
+let settingsCss
 globalThis.window = {
   __ModuleLoader__: {
     load(registration) {
       if (registry.has(registration.id)) failures.push(`registered "${registration.id}" twice`)
       registry.set(registration.id, registration.factory)
+      settingsCss = registration.meta?.().stylesheets?.['src/client/settings.css']?.text({})
     },
   },
 }
@@ -87,6 +89,27 @@ try {
 
 check('bundle registers a factory under the package name', registry.has(packageName), packageName)
 
+check('settings CSS is registered with the DSH loader', settingsCss?.includes('.lazyTools-panel'))
+// The settings sheet uses flat, plugin-prefixed selectors. Inspect every
+// rule that can resize the filter pair, including hover/open overrides.
+const css = (settingsCss ?? '').replace(/\/\*[\s\S]*?\*\//g, '')
+const controlRules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, selectors]) =>
+  /\.lazyTools-(?:filters|search|source)\b/.test(selectors))
+const sizes = controlRules.flatMap(([, selectors, body]) =>
+  body.split(';').map(declaration => declaration.split(':').map(value => value.trim()))
+    .filter(([name]) => name === 'box-sizing' || name === 'border-radius' || /^(?:(?:min-|max-)?(?:height|block-size)|border-.*-radius)$/.test(name))
+    .map(([name, value]) => ({ selectors: selectors.split(',').map(s => s.trim()), name, value })))
+const expected = new Map([
+  ['box-sizing', 'border-box'], ['height', '32px'], ['border-radius', 'var(--dsw-radius-md)'],
+])
+check('only shared rules set filter height and radius',
+  sizes.length === expected.size && new Set(sizes.map(size => size.name)).size === expected.size &&
+  sizes.every(({ selectors, name, value }) => expected.get(name) === value &&
+    selectors.includes('.lazyTools-filters .lazyTools-search') && selectors.includes('.lazyTools-filters .lazyTools-source')))
+check('settings use host theme colors', !/#[0-9a-f]{3,8}\b|color-mix\(/i.test(css))
+// The bundler can rename React.createElement. Inspect the tag argument
+// independently of the function name, including aliases such as h('button').
+check('no inline stylesheet or native action widgets', !/\(\s*["'`](?:style|button|input|select|details|summary)["'`]\s*[,)]/.test(bundle))
 const factory = registry.get(packageName)
 // Only primitives and baseline React modules may be requested; anything else
 // means the bundle inlined a dependency the shell also provides.

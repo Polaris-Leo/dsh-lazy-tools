@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'tsdown'
 
 /**
@@ -24,6 +25,8 @@ import { defineConfig } from 'tsdown'
  * wrapper is small and its contract is stable: register one factory under the
  * package name, and let `require` resolve the externals.
  */
+// Let the host load/unload styles alongside its own client modules.
+const settingsCss = readFileSync(new URL('./src/client/settings.css', import.meta.url), 'utf8')
 const CLIENT_ID = '@nakiripolaris/dsh-lazy-tools'
 
 /** Modules the browser kernel provides; none may be bundled into the client half. */
@@ -61,7 +64,9 @@ export default defineConfig([
       format: 'cjs',
       entryFileNames: 'client.js',
       banner: `window.__ModuleLoader__.load({ id: ${JSON.stringify(CLIENT_ID)}, factory: (require) => { var module = { exports: {} }; var exports = module.exports;`,
-      footer: 'return module.exports; } });',
+      footer: `return module.exports; }, meta: () => ({ stylesheets: {
+        'src/client/settings.css': { text: () => ${JSON.stringify(settingsCss)} }
+      } }) });`,
     },
   },
 ])

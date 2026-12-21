@@ -315,6 +315,7 @@ function renderPage(
   const Badge = (props: Parameters<typeof primitives.Tag>[0]) => `tag:${String(props.children)}`
   primitives.Switch = SwitchControl
   primitives.Tag = Badge
+  primitives.Button = props => props
   const props = {
     view,
     t: (key: string) => key,
@@ -440,7 +441,7 @@ describe('rendered page', () => {
     expect(switches).toHaveLength(2)
     expect(fields.every((f) => f.disabled)).toBe(true)
     expect(switches.every((f) => f.disabled)).toBe(true)
-    const reset = elementNodes(rendered).find((node) => node.type === 'button' && node.props['children'] === 'reset')
+    const reset = elementNodes(rendered).find((node) => node.type === primitives.Button && node.props['children'] === 'reset')
     expect(reset?.props['disabled']).toBe(true)
   })
 
@@ -459,7 +460,7 @@ describe('rendered page', () => {
     expect(face.hooks.lazyTools.getSnapshot()).toMatchObject({ saving: true, writable: true })
     expect(switches).toHaveLength(2)
     expect(switches[0]?.disabled).toBe(true)
-    const reset = elementNodes(rendered).find((node) => node.type === 'button' && node.props['children'] === 'reset')
+    const reset = elementNodes(rendered).find((node) => node.type === primitives.Button && node.props['children'] === 'reset')
     expect(reset?.props['disabled']).toBe(true)
 
     finish(true)
@@ -539,7 +540,7 @@ describe('rendered page', () => {
 
   it('offers reset only when the switch is overridden', () => {
     const inherited = renderPage({ value: { autoTune: true } })
-    expect(elementNodes(inherited.rendered).some((node) => node.type === 'button')).toBe(false)
+    expect(elementNodes(inherited.rendered).some((node) => node.type === primitives.Button)).toBe(false)
 
     const overridden = renderPage({
       value: { autoTune: true },
@@ -547,8 +548,9 @@ describe('rendered page', () => {
       base: { autoTune: false },
     })
     const reset = elementNodes(overridden.rendered)
-      .find((node) => node.type === 'button' && node.props['children'] === 'reset')
-    expect(reset?.props['disabled']).toBe(false)
+      .find((node) => node.type === primitives.Button && node.props['children'] === 'reset')
+    expect(reset?.props).toMatchObject({ variant: 'ghost', size: 'sm', disabled: false })
+    expect(elementNodes(overridden.rendered).some(node => node.type === 'button' || node.props['style'])).toBe(false)
     const onClick = reset?.props['onClick']
     expect(typeof onClick).toBe('function')
     if (typeof onClick === 'function') onClick()
