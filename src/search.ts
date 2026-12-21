@@ -75,6 +75,7 @@ function rankEntry(entry: SearchEntry, words: ReadonlySet<string>, phrases: read
  * @returns matched tool names ordered by descending score.
  */
 export function searchSchemas(query: string, schemas: readonly SearchEntry[], limit: number, uniqueBest = false): string[] {
+  if (!Number.isSafeInteger(limit) || limit < 1) return []
   const exactName = query.trim().toLowerCase()
   const words = new Set(exactName.match(/[a-z0-9]+/g))
   const phrases = [...new Set(exactName.match(/\p{Script=Han}+/gu))].map(text => ({

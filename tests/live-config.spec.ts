@@ -24,7 +24,7 @@ import type { Fiber } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { LlmAdapter, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, LlmAdapter, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -126,6 +126,49 @@ async function execute(ctx: Context, agent: Agent, name: string): Promise<ToolEx
 }
 
 describe('live configuration edits', () => {
+  it('resumes pending classification after a failed foreground request', async () => {
+    const { ctx, createAgent } = await harness({ autoTune: false, autoClassify: true })
+    let classified = 0
+    ctx.llm.registerAdapter(['mock'], new class extends LlmAdapter {
+      async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+        if (options.purpose !== 'lazy-tools-classify') {
+          ctx.tools.register(fixture('during_failure', 'Search the media catalog'))
+          await new Promise(resolve => setTimeout(resolve, 200))
+          throw new Error('interrupted request')
+        }
+        classified++
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: '{"0":"media/search"}' } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+    }())
+    const agent = await createAgent()
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Start' }] }))
+    await agent.whenIdle()
+    expect(classified).toBe(0)
+    await vi.waitFor(() => expect(classified).toBe(1))
+  })
+
+  it('registers the Web RPC and reports only the matching completed session', async () => {
+    const handle = vi.fn()
+    const { ctx, createAgent } = await harness({ autoTune: false, autoClassify: true }, undefined, ctx => {
+      ctx.provide('webServer', {} as never)
+      ctx.provide('connection', { rpc: { handle } } as never)
+    })
+    ctx.llm.registerAdapter(['mock'], new class extends LlmAdapter {
+      async *stream(): AsyncIterable<StreamChunk> { yield { type: 'finish', reason: { kind: 'stop' } } }
+    }())
+    ctx.tools.register(fixture('unknown_a', 'Report daily attendance.'))
+    const agent = await createAgent()
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Start' }] }))
+    await agent.whenIdle()
+    const call = handle.mock.calls.find(([channel]) => channel === '/lazy-tools-classification')
+    expect(call).toBeDefined()
+    const rpc = call![1]
+    expect(await rpc('current', { sessionId: agent.session.id })).toMatchObject({ ok: true, value: { turn: 1, pending: 1 } })
+    expect(await rpc('current', { sessionId: 'another-session' })).toEqual({ ok: true, value: null })
+  })
+
   it('uses a sessionless definition-only classifier, immediately falling back while pending', async () => {
     const home = await mkdtemp(join(tmpdir(), 'lazy-routing-'))
     tempDirs.push(home)

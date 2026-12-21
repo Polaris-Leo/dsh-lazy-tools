@@ -201,7 +201,7 @@ function aliasPairs(scope: readonly ToolSchema[]): ReadonlyMap<string, ToolSchem
 function preferCurrentNames(query: string, tools: readonly ToolSchema[], pairs: ReadonlyMap<string, ToolSchema>): readonly ToolSchema[] {
   const hidden = new Set<string>()
   const legacy = /旧版|旧别名|弃用|\b(?:legacy|deprecated|old alias)\b/i.test(query)
-    && !/(?:不用|不要|避免|勿).{0,8}(?:旧|弃用)|\b(?:avoid|not|no)\b.{0,16}\b(?:legacy|deprecated|old)\b/i.test(query)
+    && !/(?:不用|不要|避免|勿).{0,8}(?:旧|弃用)|\b(?:avoid|not|no|never|don['’]t|without)\b.{0,16}\b(?:legacy|deprecated|old)\b/i.test(query)
   const named = new Set(query.toLowerCase().match(/[\w.-]*[\w-]/g))
   for (const [alias, current] of pairs) {
     const useAlias = named.has(alias.toLowerCase()) || (legacy && !named.has(current.name.toLowerCase()))
@@ -291,13 +291,8 @@ export function catalogText(tools: readonly ToolSchema[], task: string, routeOf:
     const names = ranked.filter(name => /^[\w.-]+$/.test(name)).slice(0, entries.length > 3 ? 3 : 1)
     for (const [index, name] of names.entries()) {
       const target = pairs.get(name)
-      const current = target ?? [...pairs.values()].find(candidate => candidate.name === name)
-      if (current) {
-        // Explain opaque current names without suggesting deprecated ones.
-        const hint = current.description.trim().match(/^[\p{L}\p{N} -]{2,20}/u)?.[0]?.trim()
-        const label = target ? 'legacy for ' + target.name : 'preferred'
-        names[index] += ' (' + label + (hint ? ', ' + hint : '') + ')'
-      }
+      if (target) names[index] += ' (legacy for ' + target.name + ')'
+      else if ([...pairs.values()].some(tool => tool.name === name)) names[index] += ' (preferred)'
       if (expired?.has(name)) names[index] += ' (expired, reload first)'
     }
     const room = PREVIEW_LIMIT - lines.join('\n').length - 1

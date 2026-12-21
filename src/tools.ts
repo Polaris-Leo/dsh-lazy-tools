@@ -10,6 +10,7 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import { isGuardTool } from './config.ts'
 import { brief, findTools, requiredInputs, type RouteLookup } from './catalog.ts'
 
 /**
@@ -107,7 +108,7 @@ function listCatalog(access: ToolsAccess, args: {
   const pool = (tool: ToolSchema) => access.deferredNames.has(tool.name) || access.activated.has(tool.name)
   let entries = access.catalog.filter(tool => {
     if (!group) return true
-    if (!pool(tool)) return false
+    if (isGuardTool(tool.name)) return false
     const route = access.routeOf(tool)
     return group === '/' || route === group || route.startsWith(group + '/')
   })
@@ -126,7 +127,7 @@ function listCatalog(access: ToolsAccess, args: {
     }
   }
   if (queries.length || tool_names.length) {
-    const candidates = entries.filter(pool)
+    const candidates = group ? entries : entries.filter(pool)
     const names = new Set(tool_names)
     for (const query of queries) {
       for (const name of findTools(query, candidates, args.top_k ?? 5, false, access.routeOf, access.catalog)) names.add(name)
@@ -184,7 +185,7 @@ export function buildTools(access: ToolsAccess): {
       },
       top_k: {
         type: 'integer',
-        description: 'Omit to load one per query.',
+        description: 'Positive. Omit to load one per query.',
       },
     },
     output: {

@@ -43,6 +43,9 @@ describe('bounded discovery across large tool families', () => {
     expect(findTools('query timeline', tools, 3)).toEqual(['graph'])
     expect(findTools('请用旧别名查询 timeline', tools, 1)).toEqual(['old_graph'])
     expect(findTools('avoid deprecated aliases, query timeline', tools, 1)).toEqual(['graph'])
+    for (const warning of ["don't use", 'never use', 'don’t use']) {
+      expect(findTools(warning + ' the deprecated alias, query timeline', tools, 1)).toEqual(['graph'])
+    }
     expect(findTools('old_graph', tools, 1)).toEqual(['old_graph'])
     expect(findTools('timeline', [alias], 1)).toEqual(['old_graph'])
     expect(findTools('timeline', [alias, { ...current, parameters: { type: 'object', required: ['key'] } }], 3)).toHaveLength(2)
@@ -59,11 +62,12 @@ describe('bounded discovery across large tool families', () => {
     ]
     const route = (tool: ToolSchema) => tool.name + '/lookup'
     const current = catalogText(tools, 'timeline', route)
-    expect(current).toContain('graph (preferred, Query timeline)')
+    expect(current).toContain('graph (preferred)')
+    expect(current).not.toContain('Query timeline')
     expect(current.split('Candidates:').at(-1)).not.toContain('old_graph')
     expect(current).not.toContain('<secret>')
     const legacy = catalogText(tools, 'use legacy alias for timeline', route)
-    expect(legacy).toContain('old_graph (legacy for graph, Query timeline)')
+    expect(legacy).toContain('old_graph (legacy for graph)')
     expect(legacy.length).toBeLessThanOrEqual(300)
   })
 

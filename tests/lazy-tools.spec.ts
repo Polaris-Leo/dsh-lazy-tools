@@ -408,6 +408,8 @@ describe('activation lifetime', () => {
     expect(await offered(ctx, agent)).not.toContain('lookup')
     const reload = await execute(ctx, agent, TOOL_SEARCH_NAME, { queries: ['worksheets'] })
     expect(reload.isError ? undefined : reload.value).toMatchObject({ matches: [{ name: 'lookup', status: 'loaded' }] })
+    const context = await ctx.systemPrompt.assemble({ scope: agent })
+    expect(context.contexts.find(section => section.name === 'lazy-tools:catalog')?.text).not.toContain('Reload first')
     expect(await send()).toContain('lookup')
     expect((await execute(ctx, agent, 'lookup', {})).content).toEqual([{ type: 'text', text: 'ran:lookup' }])
   })
@@ -508,6 +510,30 @@ describe('deferred tool loading', () => {
     ] })
   })
 
+  it('lists resident tools by route without activating siblings or exposing denied names', async () => {
+    const { ctx } = await harness({ defer: ['grep'] })
+    for (const name of ['glob', 'grep']) ctx.tools.register(fixture(name, 'Find files'))
+    const agent = await createAgent(ctx, 'mixed')
+    const browse = () => execute(ctx, agent, TOOL_SEARCH_NAME, { group: 'files/search' })
+    expect(await browse()).toMatchObject({ value: { matches: [
+      { name: 'glob', status: 'already_loaded' }, { name: 'grep', status: 'deferred' },
+    ] } })
+    agent.ctx.tools.restrict({ deny: ['glob'] })
+    expect(await browse()).toMatchObject({ value: { matches: [{ name: 'grep' }] } })
+    expect(await offered(ctx, agent)).not.toContain('grep')
+  })
+
+  it('cannot expand a negative search limit into a mass activation', async () => {
+    const { ctx } = await harness({ defer: ['Defer(*)'] })
+    for (const name of ['alpha', 'beta', 'gamma']) ctx.tools.register(fixture(name, 'Inspect quota'))
+    const agent = await createAgent(ctx, 'negative-limit')
+    for (const list of [true, false]) {
+      const result = await execute(ctx, agent, TOOL_SEARCH_NAME, { list, top_k: -1, queries: ['quota'] })
+      if (!result.isError) expect(result.value).toMatchObject({ matches: [] })
+    }
+    expect(await offered(ctx, agent)).not.toContain('alpha')
+  })
+
   it('uses the first user request to rank large catalogs without loading suggestions', async () => {
     const { ctx } = await harness({ defer: ['queue_*', 'doc_*'] })
     for (let i = 0; i < 60; i++) ctx.tools.register(fixture('doc_' + i, 'Read a document from the archive.'))
@@ -540,7 +566,7 @@ describe('deferred tool loading', () => {
     expect(index).not.toContain('</system-reminder>')
     const listed = await execute(ctx, agent, TOOL_SEARCH_NAME, { list: true, group: 'jobs' })
     expect(listed.isError ? undefined : listed.value).toMatchObject({
-      matches: [{ name: 'queue_list' }, { name: 'queue_log' }], remainingDeferred: 62,
+      matches: [{ name: 'queue_list' }, { name: 'queue_log' }, { name: 'resident', status: 'already_loaded' }], remainingDeferred: 62,
     })
     expect(await offered(ctx, agent)).not.toContain('queue_log')
   })

@@ -449,7 +449,7 @@ The default is off. Only deferred tools in a live agent's scope qualify.
 Reviewed built-ins and manual `toolRoutes` take priority. Search and local
 groups work immediately. Registration changes coalesce for about 100 ms.
 The worker takes up to eight definitions at a time from idle agents and
-rechecks the catalog after each completed turn.
+rechecks the catalog after each turn, including interruptions. Group browsing includes both resident and deferred tools in scope, excluding internal guards.
 
 Check that the active model may receive tool names, shortened descriptions
 and up to 12 parameter names, types, required flags and descriptions.
@@ -459,7 +459,7 @@ fallback counts for the current eligible set below the latest completed
 turn. No background prompts or replies appear in chat.
 
 The cache in `DSH_HOME/lazy-tools/tool-routes.json` holds up to 2,048
-fingerprints and routes keyed by model and definition summary. Only failures
+fingerprints and routes keyed by model and definition summary. Definitions beyond the active limit use local groups. Only failures
 retry after two seconds. After a second failure, local routes remain usable
 and a refresh can retry after five minutes. Disabling the feature cancels
 queued and in-flight work and restores local routes, preserving the disk cache.

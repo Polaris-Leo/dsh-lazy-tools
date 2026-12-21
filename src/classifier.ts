@@ -4,7 +4,8 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -59,13 +60,34 @@ function loadCache(path?: string): Map<string, string> {
   return cache
 }
 
-async function persist(path: string, cache: Map<string, string>) {
-  const tmp = path + '.' + randomUUID()
+// Profiles can be shared by several Web processes. Merge only the new
+// routes under a short exclusive lock, then publish the whole file atomically.
+async function persist(path: string, changes: Map<string, string>) {
   await mkdir(dirname(path), { recursive: true })
+  const lock = path + '.lock'
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await mkdir(lock, { mode: 0o700 })
+      break
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || attempt >= 40) throw error
+      // Recover an empty lock directory left behind by a crashed writer.
+      const info = await stat(lock).catch(() => undefined)
+      if (info && Date.now() - info.mtimeMs > 60_000) await rmdir(lock).catch(() => {})
+      await delay(25)
+    }
+  }
+  const tmp = path + '.' + randomUUID()
   try {
-    await writeFile(tmp, JSON.stringify(Object.fromEntries([...cache].slice(-CACHE_LIMIT))), { mode: 0o600 })
+    const cache = loadCache(path)
+    for (const [key, route] of changes) {
+      cache.delete(key)
+      cache.set(key, route)
+    }
+    await writeFile(tmp, JSON.stringify(Object.fromEntries([...cache].slice(-CACHE_LIMIT))), { mode: 0o600, flag: 'wx' })
     await rename(tmp, path)
   } finally {
+    await rmdir(lock)
     await rm(tmp, { force: true })
   }
 }
@@ -80,6 +102,29 @@ export class ClassificationAgent {
   private due = 0
   private pending?: AbortController
   private disposed = false
+  private lastWarning = -Infinity
+  private readonly eligible = new Set<string>()
+
+  // Bound the active working set too. Evicting a still-eligible definition
+  // would cause perpetual reclassification on profiles above the limit.
+  private reconcileCapacity() {
+    this.eligible.clear()
+    for (const { entries } of this.scopes.values()) {
+      for (const { key } of entries) {
+        if (this.eligible.size >= CACHE_LIMIT) break
+        this.eligible.add(key)
+      }
+    }
+    for (const key of this.failures.keys()) {
+      if (!this.eligible.has(key)) this.failures.delete(key)
+    }
+    for (const key of this.eligible) {
+      if (!this.cache.has(key)) {
+        this.schedule()
+        break
+      }
+    }
+  }
 
   constructor(private readonly ctx: Context, home?: string) {
     if (home) this.path = join(home, STORE_DIR_NAME, 'tool-routes.json')
@@ -93,7 +138,7 @@ export class ClassificationAgent {
     let fallback = 0
     for (const { key } of scope.entries) {
       if (this.cache.has(key)) classified++
-      else if ((this.failures.get(key)?.count ?? 0) >= 2) fallback++
+      else if (!this.eligible.has(key) || (this.failures.get(key)?.count ?? 0) >= 2) fallback++
     }
     return { turn, classified, pending: scope.entries.length - classified - fallback, fallback }
   }
@@ -115,11 +160,12 @@ export class ClassificationAgent {
       return { key, input }
     })
     this.scopes.set(agent, { provider, model, entries })
-    if (entries.some(entry => !this.cache.has(entry.key))) this.schedule()
+    this.reconcileCapacity()
   }
 
   remove(agent: Agent) {
-    this.scopes.delete(agent)
+    if (!this.scopes.delete(agent)) return
+    this.reconcileCapacity()
     if (!this.scopes.size) this.pending?.abort()
   }
 
@@ -146,12 +192,12 @@ export class ClassificationAgent {
     const now = Date.now()
     let nextRetry = Infinity
     for (const [agent, scope] of this.scopes) {
-      // Foreground work wins. The completed-turn hook schedules a reconciliation.
+      // Foreground work wins. The turn-end hook schedules a reconciliation.
       if (agent.status !== 'idle') continue
       const target = agent.model.current()
       if (scope.provider !== target?.provider || scope.model !== target.model) continue
       const batch = scope.entries.filter(({ key }) => {
-        if (this.cache.has(key)) return false
+        if (this.cache.has(key) || !this.eligible.has(key)) return false
         const failure = this.failures.get(key)
         if (!failure || failure.retryAt <= now) return true
         if (failure.count === 1) nextRetry = Math.min(nextRetry, failure.retryAt)
@@ -171,21 +217,29 @@ export class ClassificationAgent {
         const current = this.scopes.get(agent)
         if (!current || current.provider !== scope.provider || current.model !== scope.model) return
         const liveKeys = new Set(current.entries.map(e => e.key))
-        let changed = false
+        const changed = new Map<string, string>()
         for (const [i, { key }] of batch.entries()) {
-          if (!liveKeys.has(key)) continue
+          if (!liveKeys.has(key) || !this.eligible.has(key)) continue
           const route = result?.[String(i)]
           if (!signal.aborted && validRoute(route)) {
+            if (this.cache.size >= CACHE_LIMIT && !this.cache.has(key)) {
+              const stale = [...this.cache.keys()].find(candidate => !this.eligible.has(candidate))
+              if (stale) this.cache.delete(stale)
+            }
             this.cache.set(key, route)
             this.failures.delete(key)
-            changed = true
+            changed.set(key, route)
           } else {
             const count = (this.failures.get(key)?.count ?? 0) + 1
+            if (count >= 2 && Date.now() - this.lastWarning >= 60_000) {
+              this.lastWarning = Date.now()
+              this.ctx.logger.warn('lazy-tools: repeated classification failure, using local routes')
+            }
             this.failures.set(key, { count, retryAt: Date.now() + (count === 1 ? 2000 : 300_000) })
           }
         }
-        if (changed && this.path) {
-          await persist(this.path, this.cache).catch(() => this.ctx.logger.warn('lazy-tools: could not persist tool routes'))
+        if (changed.size && this.path) {
+          await persist(this.path, changed).catch(() => this.ctx.logger.warn('lazy-tools: could not persist tool routes'))
         }
       } finally {
         this.pending = undefined

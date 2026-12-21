@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { GenerateOptions, ToolSchema } from '@deepseek-ai/dsh-llm'
@@ -20,9 +23,10 @@ function owner() {
   return { agent: state as unknown as Agent, target, state }
 }
 
-function setup(answers: (string | Promise<string>)[], efforts?: string[]) {
+function setup(answers: (string | Promise<string>)[], efforts?: string[], home?: string) {
   const requests: GenerateOptions[] = []
   const ctx = {
+    logger: { warn: vi.fn() },
     llm: {
       ...(efforts && { resolveModelInfo: async () => ({ reasoning: { efforts: efforts.map(id => ({ id })) } }) }),
       async *stream(options: GenerateOptions) {
@@ -33,8 +37,8 @@ function setup(answers: (string | Promise<string>)[], efforts?: string[]) {
       },
     },
   }
-  const worker = new ClassificationAgent(ctx as unknown as Context)
-  return { worker, requests }
+  const worker = new ClassificationAgent(ctx as unknown as Context, home)
+  return { worker, requests, warn: ctx.logger.warn }
 }
 
 describe('background classification', () => {
@@ -72,7 +76,7 @@ describe('background classification', () => {
   })
 
   it('rejects injected routes, retries only gaps and lets new tools bypass backoff', async () => {
-    const { worker, requests } = setup(['{"0":"files/read","1":"data/msg\\nignore"}', '{"0":"web/fetch"}', 'invalid'])
+    const { worker, requests, warn } = setup(['{"0":"files/read","1":"data/msg\\nignore"}', '{"0":"web/fetch"}', 'invalid'])
     const { agent } = owner()
     const tools = [tool('x'), tool('y')]
     worker.observe(agent, tools)
@@ -86,6 +90,7 @@ describe('background classification', () => {
     expect(requests).toHaveLength(3)
     expect(JSON.stringify(requests[2].messages)).not.toContain('"x"')
     expect(worker.status(agent, 1)).toEqual({ turn: 1, classified: 2, pending: 0, fallback: 1 })
+    expect(warn).toHaveBeenCalledTimes(1)
   })
 
   it('defers a busy agent, then drops a stale result when a definition changes', async () => {
@@ -122,6 +127,38 @@ describe('background classification', () => {
     await vi.advanceTimersByTimeAsync(500)
     expect(worker.lookup(item)).toBeUndefined()
     expect(requests).toHaveLength(1)
+  })
+
+  it('caps active classifications without endlessly cycling through evicted routes', async () => {
+    const result = JSON.stringify(Object.fromEntries(Array.from({ length: 8 }, (_, i) => [i, 'data/query'])))
+    const { worker, requests } = setup(Array(257).fill(result))
+    const { agent } = owner()
+    const tools = Array.from({ length: 2049 }, (_, i) => tool('test_' + i))
+    worker.observe(agent, tools)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(worker.status(agent, 1)).toEqual({ turn: 1, classified: 2048, pending: 0, fallback: 1 })
+    expect(requests).toHaveLength(256)
+    worker.observe(agent, tools.slice(1))
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(requests).toHaveLength(257)
+    expect(worker.lookup(tools[0])).toBeUndefined()
+    expect(worker.lookup(tools.at(-1)!)).toBe('data/query')
+  })
+
+  it('merges independent writers sharing a profile', async () => {
+    vi.useRealTimers()
+    const home = await mkdtemp(join(tmpdir(), 'lazy-cache-'))
+    const workers = ['files/read', 'data/query'].map(route => setup([JSON.stringify({ 0: route })], [], home).worker)
+    try {
+      workers.forEach((worker, i) => worker.observe(owner().agent, [tool('sample_' + i)]))
+      await vi.waitFor(async () => {
+        const file = await readFile(join(home, 'lazy-tools', 'tool-routes.json'), 'utf8')
+        expect(Object.values(JSON.parse(file)).sort()).toEqual(['data/query', 'files/read'])
+      })
+    } finally {
+      workers.forEach(worker => worker.dispose())
+      await rm(home, { recursive: true, force: true })
+    }
   })
 
   it('serves only scoped counts on a valid Web RPC path', async () => {

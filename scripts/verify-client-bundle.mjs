@@ -130,10 +130,12 @@ check('exports the edited namespace', typeof face.LAZY_TOOLS_NS === 'string', fa
 check('exports en and zh dictionaries', Boolean(face.locales?.en && face.locales?.zh))
 
 // --- Apply: what the page actually registers ------------------------------
+const connection = { rpc: {} }
 const seen = { dictionaries: [], watched: [], slots: [], entries: [] }
 const snapshot = { status: 'ready', writable: true, revision: 1, value: {}, base: {}, user: {} }
 try {
   face.apply({
+    connection,
     effect: (fn) => { const d = fn(); return typeof d === 'function' ? d : () => {} },
     locale: {
       register: (ns) => { seen.dictionaries.push(ns); return () => {} },
@@ -174,6 +176,11 @@ check(
   seen.slots.includes('plugins.item') && seen.slots.includes('plugins.bundle.config'),
   seen.slots.join(', '),
 )
+const tail = seen.entries.find(entry => entry.slot === 'conversation.chat.turnTail')
+const props = tail?.inject?.('verification-session')
+check('registers the classification tail with the active session and connection',
+  seen.slots.includes('conversation.chat.turnTail') && tail?.id === 'lazy-tools/classification'
+    && props?.sessionId === 'verification-session' && props.connection === connection && !!props.form)
 const itemEntry = seen.entries.find((entry) => entry.slot === 'plugins.item')
 const bundleEntry = seen.entries.find((entry) => entry.slot === 'plugins.bundle.config')
 check('registers the official-plugin card by its own id', itemEntry?.id === 'lazy-tools', JSON.stringify(itemEntry ?? null))

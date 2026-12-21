@@ -247,7 +247,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
     connection?.rpc.handle(STATUS_CHANNEL, statusHandler(id => {
       if (!classifier) return null
       for (const state of states.values()) {
-        if (state.agent.id === id && state.completedTurn !== undefined) {
+        if (state.agent.session.id === id && state.completedTurn !== undefined) {
           return classifier.status(state.agent, state.completedTurn)
         }
       }
@@ -428,10 +428,9 @@ export function apply(ctx: Context, config: LiveConfig): void {
           const last = keepActivations ? state.activated.get(name) : undefined
           if (last !== undefined && (!idleTurns || state.turn - last <= idleTurns)) active.set(name, last)
           else deferred.add(name)
-          // Keep the turn's initial cue stable after a reload. Changing it on
-          // every step would append another runtime reminder to the history.
-          if (keepActivations && (deferred.has(name) && last !== undefined
-            || state.expired.has(name) && (last === undefined || last === state.turn))) expired.add(name)
+          if (keepActivations && deferred.has(name) && (last !== undefined || state.expired.has(name))) {
+            expired.add(name)
+          }
         }
       }
       replaceMask(state, deferred)
@@ -484,7 +483,10 @@ export function apply(ctx: Context, config: LiveConfig): void {
         // Dropping names from the deferred set is a mask edit, not a re-rank:
         // the catalog and the patterns are unchanged.
         replaceMask(state, deferred)
-        for (const name of activated) state.activated.set(name, state.turn)
+        for (const name of activated) {
+          state.activated.set(name, state.turn)
+          state.expired.delete(name)
+        }
         return statuses
       },
     }
@@ -529,12 +531,14 @@ export function apply(ctx: Context, config: LiveConfig): void {
           })
         }
         if (!classifier || event.type !== 'turn/end') return
-        if (event.data.reason.kind !== 'completed') return
-        const turn = state.completedTurn = event.data.turn
+        const turn = event.data.turn
+        // Keep the status attached to a completed turn. Interrupted turns
+        // must still wake a classifier that yielded to the foreground.
+        if (event.data.reason.kind === 'completed') state.completedTurn = turn
         // Re-read after the host finishes committing the turn. A tool may have
         // appeared during the final dispatch without firing tools/change.
         setImmediate(() => {
-          if (!classifier || states.get(agent) !== state || state.completedTurn !== turn || agent.status !== 'idle') return
+          if (!classifier || states.get(agent) !== state || state.turn !== turn || agent.status !== 'idle') return
           try { refresh(state) } catch {
             ctx.logger.warn('lazy-tools: could not reconcile tools after turn')
           }
