@@ -214,6 +214,11 @@ describe('PTC mode integration in LazyTools', () => {
     const sdk1 = firstAssembly.sections.find((s) => s.name === 'tools:sdk')?.text
     expect(sdk1).not.toContain('deferred_op')
     expect(sdk1).toContain('active_op')
+    expect(firstAssembly.contexts.find((s) => s.name === 'lazy-tools:catalog')?.text).toContain('deferred_op: "Deferred operation"')
+
+    const listed = await runBinding(ctx, runtime, agent, TOOL_SEARCH_NAME, { list: true }, firstStep)
+    expect(listed.isError).toBe(false)
+    expect(listed.content).toEqual([expect.objectContaining({ text: expect.stringContaining('deferred_op: deferred') })])
 
     // Sub-dispatch inside run_code to deferred_op is blocked with hint
     const blocked = await runBinding(ctx, runtime, agent, 'deferred_op', { input: 'test' }, firstStep)
@@ -237,6 +242,21 @@ describe('PTC mode integration in LazyTools', () => {
     const success = await runBinding(ctx, runtime, agent, 'deferred_op', { input: 'hello' })
     expect(success.isError).toBe(false)
     expect(success.content).toEqual([{ type: 'text', text: 'ran:deferred_op:{"input":"hello"}' }])
+  })
+
+  it('unloads an idle binding but allows a fresh exact activation on the next step', async () => {
+    const { ctx, runtime } = await harness({ defer: ['review'] })
+    ctx.tools.register(fixture('review', 'Review a change'))
+    const agent = await createAgent(ctx, 'ptc-expiry')
+    const activate = () => runBinding(ctx, runtime, agent, DEFER_EXECUTE_TOOL_NAME, { toolName: 'review' })
+    expect((await activate()).isError).toBe(false)
+    expect((await runBinding(ctx, runtime, agent, 'review', {})).isError).toBe(false)
+    agent.session.append('turn/start', { turn: 2 })
+    const expired = ToolStep.capture(ctx.tools, agent)
+    expect((await runBinding(ctx, runtime, agent, 'review', {}, expired)).isError).toBe(true)
+    expect((await activate()).isError).toBe(false)
+    expect((await runBinding(ctx, runtime, agent, 'review', {}, expired)).isError).toBe(true)
+    expect((await runBinding(ctx, runtime, agent, 'review', {})).isError).toBe(false)
   })
 
   it('re-ranks correctly when new tools are added dynamically to the registry in PTC mode', async () => {

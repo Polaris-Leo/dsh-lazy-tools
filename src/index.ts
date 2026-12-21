@@ -66,11 +66,15 @@ import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { applyDefaultPreset, isGuardTool, resolveDeferConfig, type LazyToolsConfig } from './config.ts'
+import { assignedRoutes, catalogText, localRoute, type ToolRoute } from './catalog.ts'
+import { ClassificationAgent } from './classifier.ts'
+import { STATUS_CHANNEL, statusHandler, type StatusHost } from './status.ts'
 import { buildTools, type LoadStatus, type ToolsAccess } from './tools.ts'
 import { beforeToolCapture, installMask, readCatalog, type DeferMask } from './dsh-registry.ts'
 import { autoTune, describeOutcome, resolveAutoTuneOptions } from './autotune.ts'
 import { applyProjectOverride, readProjectOverride, readStoreSync } from './project-config.ts'
 import { DEFAULT_MIN_SAMPLES, DEFAULT_TOP_N, DEFAULT_WINDOW_DAYS } from './history.ts'
+import { trimCatalogHistory, trimToolHistory } from './tool-history.ts'
 import { installSkillCatalog } from './skill-catalog.ts'
 // Ambient declarations for the optional settings service and the Loader's
 // volatile-update event; imported for their types only, never for values.
@@ -79,7 +83,7 @@ import './settings.ts'
 /** Cordis plugin name. */
 export const name = 'lazy-tools'
 /** Services required to install a lazy surface on every live agent. */
-export const inject = ['agents', 'tools']
+export const inject = ['agents', 'tools', 'systemPrompt', 'llm']
 
 /** Model-facing discovery and activation tool names. */
 export const TOOL_SEARCH_NAME = 'tool_search'
@@ -93,6 +97,8 @@ export interface Config {
   noDefer?: string[]
   /** Tune and apply project rules from session history. Default true. */
   autoTune?: boolean
+  /** Use a sessionless model request for new deferred tool definitions. Opt in. */
+  autoClassify?: boolean
   /** Days of history the auto-tune ranking covers. Default 30. */
   autoTuneWindowDays?: number
   /** How many top-ranked tools auto-tune keeps active. Default 20. */
@@ -101,7 +107,15 @@ export interface Config {
   autoTuneMinSamples?: number
   /** Maximum entries in the initial skill catalog. Zero leaves the host catalog intact. */
   skillCatalogLimit?: number
+  /** Re-defer after this many idle turns. Zero keeps activations until policy changes. */
+  idleTurns?: number
+  /** Shorten stale discovery output and repeated text in the model view. */
+  trimToolHistory?: boolean
+  /** Reviewed, offline group/topic assignments for the current deployment. */
+  toolRoutes?: ToolRoute[]
 }
+
+const routeSchema: z<ToolRoute> = z.object({ route: z.string().default(''), names: z.array(z.string()).default([]) })
 
 /**
  * Schemastery validation and defaults for {@link Config}.
@@ -134,18 +148,24 @@ export const Config = z.object({
   defer: z.array(z.string()).default(undefined as unknown as string[]).volatile(),
   noDefer: z.array(z.string()).default(undefined as unknown as string[]).volatile(),
   autoTune: z.boolean().default(true).volatile(),
+  autoClassify: z.boolean().default(false).volatile(),
   autoTuneWindowDays: z.number().default(DEFAULT_WINDOW_DAYS).volatile(),
   autoTuneTopN: z.number().default(DEFAULT_TOP_N).volatile(),
   autoTuneMinSamples: z.number().default(DEFAULT_MIN_SAMPLES).volatile(),
+  toolRoutes: z.array(routeSchema).default([]),
+  idleTurns: z.number().step(1).min(0).default(1),
+  trimToolHistory: z.boolean().default(true),
   skillCatalogLimit: z.number().step(1).min(0).default(0),
 })
 
+type MountOptions = 'idleTurns' | 'trimToolHistory' | 'skillCatalogLimit' | 'toolRoutes'
+
 /**
- * The catalog limit is read at mount. The settings fields are live references.
+ * Mount options are plain values. The settings fields are live references.
  */
 export type LiveConfig = {
-  [K in Exclude<keyof Config, 'skillCatalogLimit'>]: { get(): Exclude<Config[K], undefined> }
-} & Pick<Config, 'skillCatalogLimit'>
+  [K in Exclude<keyof Config, MountOptions>]: { get(): Exclude<Config[K], undefined> }
+} & Pick<Config, MountOptions>
 
 /** Render one thrown value for a log line. */
 function errorMessage(error: unknown): string {
@@ -183,14 +203,17 @@ interface AgentState {
   catalog: ToolSchema[]
   /** Catalog names still withheld from the model (patterns minus activations). */
   deferredNames: Set<string>
-  /** Names this agent activated under the current defer rules. */
-  readonly activated: Set<string>
+  /** Last activation or attempted use, by turn, scoped to this policy. */
+  activated: Map<string, number>
+  /** Tools that expired before this turn, restricted to the reachable pool. */
+  expired: Set<string>
+  turn: number
+  trimPending: boolean
+  completedTurn?: number
   activationPolicy?: string
   removePreExecute: (() => void) | undefined
-  removeTools: (() => void)[]
+  removeSurface: (() => void)[]
   mask: DeferMask | undefined
-  /** The last catalog refresh failed and must be retried before a model step. */
-  refreshPending: boolean
 }
 
 /**
@@ -203,6 +226,35 @@ export function apply(ctx: Context, config: LiveConfig): void {
   const states = new Map<Agent, AgentState>()
   const home = ctx.get('profileContext')?.home
   const skillCatalogLimit = config.skillCatalogLimit ?? 0
+  const idleTurns = config.idleTurns ?? 1
+  const assigned = assignedRoutes(config.toolRoutes)
+  let classifier: ClassificationAgent | undefined
+  const routeOf = (tool: ToolSchema) => assigned.get(tool.name) ?? classifier?.lookup(tool) ?? localRoute(tool)
+  function updateClassifier() {
+    if (config.autoClassify.get()) {
+      classifier ??= new ClassificationAgent(ctx, home ?? process.env.DSH_HOME)
+    } else {
+      classifier?.dispose()
+      classifier = undefined
+    }
+  }
+  updateClassifier()
+
+  // Browser support is optional. No session content crosses this channel.
+  ctx.inject(['connection', 'webServer'], child => {
+    const web = child.extend({ webServer: child.get('webServer') })
+    const connection = web.get('connection') as StatusHost | undefined
+    connection?.rpc.handle(STATUS_CHANNEL, statusHandler(id => {
+      if (!classifier) return null
+      for (const state of states.values()) {
+        if (state.agent.session.id === id && state.completedTurn !== undefined) {
+          return classifier.status(state.agent, state.completedTurn)
+        }
+      }
+      return null
+    }))
+  })
+
   /**
    * Depth of registry mutations this plugin is performing itself. Every mask
    * swap fires `tools/change`; re-ranking from inside our own swap would loop.
@@ -354,7 +406,6 @@ export function apply(ctx: Context, config: LiveConfig): void {
 
   /** Read and rank a complete catalog before committing the new tool surface. */
   function refresh(state: AgentState): void {
-    state.refreshPending = true
     muting += 1
     try {
       const read = () => readCatalog(ctx.tools, state.agent)
@@ -364,6 +415,8 @@ export function apply(ctx: Context, config: LiveConfig): void {
       const rules = project ?? globalConfig()
       const activationPolicy = JSON.stringify([project !== undefined, rules.defer, rules.noDefer])
       const keepActivations = activationPolicy === state.activationPolicy
+      const active = new Map<string, number>()
+      const expired = new Set<string>()
       const deferred = new Set<string>()
       // Chat and other allowlisted roots can exclude discovery on purpose.
       if (catalog.some(({ name }) => name === TOOL_SEARCH_NAME)) {
@@ -371,17 +424,29 @@ export function apply(ctx: Context, config: LiveConfig): void {
         for (const { name, guidance } of definitions) {
           // MCP loader names may be hashed. Their guidance section identifies them.
           const isMcpLoader = /^mcp:.+:tools$/.test(guidance?.section ?? '')
-          if (deferNames.has(name) && inherited.has(name) && !isMcpLoader
-            && (!keepActivations || !state.activated.has(name))) {
-            deferred.add(name)
+          if (!deferNames.has(name) || !inherited.has(name) || isMcpLoader) continue
+          const last = keepActivations ? state.activated.get(name) : undefined
+          if (last !== undefined && (!idleTurns || state.turn - last <= idleTurns)) active.set(name, last)
+          else deferred.add(name)
+          if (keepActivations && deferred.has(name) && (last !== undefined || state.expired.has(name))) {
+            expired.add(name)
           }
         }
       }
       replaceMask(state, deferred)
-      if (!keepActivations) state.activated.clear()
+      state.activated = active
+      state.expired = expired
       state.activationPolicy = activationPolicy
       state.catalog = catalog
-      state.refreshPending = false
+      if (classifier) {
+        try {
+          classifier.observe(state.agent, catalog.filter(tool => !assigned.has(tool.name)
+            && (deferred.has(tool.name) || state.activated.has(tool.name))))
+        } catch {
+          classifier.remove(state.agent)
+          ctx.logger.warn('lazy-tools: no classification route, using local groups')
+        }
+      }
     } finally {
       muting -= 1
     }
@@ -393,8 +458,10 @@ export function apply(ctx: Context, config: LiveConfig): void {
       // AgentToolRegistry.set() can change the reachable set silently (e.g. Office).
       // Re-read the scoped registry once per discovery call, before any activation.
       refresh: () => refresh(state),
+      routeOf,
       get catalog() { return state.catalog },
       get deferredNames() { return state.deferredNames },
+      get activated() { return state.activated },
       activate(names) {
         const statuses = new Map<string, LoadStatus>()
         const known = new Set(state.catalog.map((schema) => schema.name))
@@ -410,12 +477,16 @@ export function apply(ctx: Context, config: LiveConfig): void {
             statuses.set(name, 'loaded')
             continue
           }
+          if (state.activated.has(name)) activated.push(name)
           statuses.set(name, 'already_loaded')
         }
         // Dropping names from the deferred set is a mask edit, not a re-rank:
         // the catalog and the patterns are unchanged.
         replaceMask(state, deferred)
-        for (const name of activated) state.activated.add(name)
+        for (const name of activated) {
+          state.activated.set(name, state.turn)
+          state.expired.delete(name)
+        }
         return statuses
       },
     }
@@ -428,20 +499,71 @@ export function apply(ctx: Context, config: LiveConfig): void {
       agent,
       catalog: [],
       deferredNames: new Set(),
-      activated: new Set(),
+      activated: new Map(),
+      expired: new Set(),
+      turn: 0,
+      trimPending: false,
       removePreExecute: undefined,
-      removeTools: [],
+      removeSurface: [],
       mask: undefined,
-      refreshPending: true,
     }
     states.set(agent, state)
     try {
       const access = buildAccess(state)
       const tools = buildTools(access)
-      state.removeTools.push(agent.ctx.tools.register(tools.toolSearch))
-      state.removeTools.push(agent.ctx.tools.register(tools.deferExecuteTool))
+      state.removeSurface.push(agent.ctx.tools.register(tools.toolSearch))
+      state.removeSurface.push(agent.ctx.tools.register(tools.deferExecuteTool))
+      state.removeSurface.push(agent.ctx.on('session/event', (session, event) => {
+        if (session !== agent.session) return
+        if (event.type === 'turn/start') {
+          state.turn = event.data.turn
+          state.trimPending = config.trimToolHistory !== false
+        }
+        if (event.type === 'step/start' && event.data.step === 1 && config.trimToolHistory !== false
+          && (state.activated.size || state.deferredNames.size)) {
+          // Session publication is not reentrant. Wait for it to finish and
+          // skip cleanup if the step has already progressed or been closed.
+          queueMicrotask(() => {
+            if (states.get(agent) !== state || session.seq !== event.seq + 1) return
+            try { trimCatalogHistory(ctx, session, event.data, state.expired) } catch {
+              ctx.logger.warn('lazy-tools: skipping catalog cleanup for this turn')
+            }
+          })
+        }
+        if (!classifier || event.type !== 'turn/end') return
+        const turn = event.data.turn
+        // Keep the status attached to a completed turn. Interrupted turns
+        // must still wake a classifier that yielded to the foreground.
+        if (event.data.reason.kind === 'completed') state.completedTurn = turn
+        // Re-read after the host finishes committing the turn. A tool may have
+        // appeared during the final dispatch without firing tools/change.
+        setImmediate(() => {
+          if (!classifier || states.get(agent) !== state || state.turn !== turn || agent.status !== 'idle') return
+          try { refresh(state) } catch {
+            ctx.logger.warn('lazy-tools: could not reconcile tools after turn')
+          }
+        })
+      }))
+      let task = ''
+      state.removeSurface.push(agent.ctx.on('agent/inbox/claimed', ({ agent: current, message }) => {
+        if (current !== agent || message.source.kind !== 'user') return
+        const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
+        // Long attachments often precede the actual request. Keep both ends
+        // within the same local ranking budget, without changing the message.
+        task = text.length <= 2048 ? text : text.slice(0, 1024) + ' ' + text.slice(-1023)
+      }))
+      state.removeSurface.push(agent.ctx.systemPrompt.context({
+        name: 'lazy-tools:catalog',
+        order: 5001,
+        interpolate: false,
+        text: ({ scope }) => {
+          if (scope !== agent || !state.catalog.some(tool => tool.name === TOOL_SEARCH_NAME)) return ''
+          const pool = state.catalog.filter(tool => state.deferredNames.has(tool.name) || state.activated.has(tool.name))
+          return catalogText(pool, task, routeOf, state.expired, state.catalog)
+        },
+      }))
       if (Number.isSafeInteger(skillCatalogLimit) && skillCatalogLimit > 0) {
-        state.removeTools.push(installSkillCatalog(ctx, agent, skillCatalogLimit))
+        state.removeSurface.push(installSkillCatalog(ctx, agent, skillCatalogLimit))
       }
       try {
         refresh(state)
@@ -453,6 +575,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
       state.removePreExecute = agent.ctx.on('tools/pre-execute', (exec, next) => {
         const toolName = exec.name
         if (isGuardTool(toolName)) return next()
+        if (exec.agent === agent && state.activated.has(toolName)) state.activated.set(toolName, state.turn)
         if (state.deferredNames.has(toolName)) {
           return Promise.resolve({
             kind: 'deny',
@@ -463,7 +586,8 @@ export function apply(ctx: Context, config: LiveConfig): void {
       })
     } catch (error: unknown) {
       states.delete(agent)
-      for (const remove of state.removeTools) remove()
+      classifier?.remove(agent)
+      for (const remove of state.removeSurface) remove()
       state.removePreExecute?.()
       state.mask?.dispose()
       throw error
@@ -475,7 +599,8 @@ export function apply(ctx: Context, config: LiveConfig): void {
     const state = states.get(agent)
     if (state === undefined) return
     states.delete(agent)
-    for (const remove of state.removeTools) remove()
+    classifier?.remove(agent)
+    for (const remove of state.removeSurface) remove()
     state.removePreExecute?.()
     state.mask?.dispose()
   }
@@ -484,9 +609,19 @@ export function apply(ctx: Context, config: LiveConfig): void {
     const state = states.get(agent)
     // A failed retry stops capture. The loop must not send a tool surface
     // that we could not reconcile with the registry.
-    if (!state?.refreshPending) return
+    // Conditional registries (e.g. Office) can change without tools/change.
+    if (!state) return
     if (muting > 0) throw new Error('lazy-tools: cannot capture tools while a registry update is in progress')
     refresh(state)
+    // Never append replacements reentrantly from a session/event listener.
+    if (state.trimPending) {
+      state.trimPending = false
+      if (state.activated.size || state.deferredNames.size) {
+        try { trimToolHistory(ctx, agent.session, state.turn) } catch {
+          ctx.logger.warn('lazy-tools: skipping history cleanup for this turn')
+        }
+      }
+    }
   }), 'lazy-tools: refresh before tool capture')
   ctx.on('agent/created', ({ agent }) => {
     install(agent)
@@ -513,6 +648,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
   // `volatile-update` carries only the paths whose value actually moved, so a
   // no-op save does not churn the catalog.
   ctx.on('loader/volatile-update', () => {
+    updateClassifier()
     if (!config.autoTune.get()) cancelPendingTuning()
     if (muting > 0) return
     for (const state of states.values()) {
@@ -529,6 +665,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
     tuneForAgent(agent)
   }
   ctx.effect(() => () => {
+    classifier?.dispose()
     cancelPendingTuning()
     for (const agent of states.keys()) uninstall(agent)
   }, 'lazy-tools: per-agent registrations')

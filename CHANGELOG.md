@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.4.0] - 2026-12-21
+
+- Prefer current tool names over explicit deprecated aliases with equivalent
+  inputs. Keep exact legacy lookups and sample both ends of long requests.
+- Fold superseded catalog snapshots and paired updates for expired tools
+  under `trimToolHistory`. Preserve host changes and session replay.
+
+- Return idle activations to the searchable catalog after one unused turn.
+  Show reload hints for expired candidates. Set `idleTurns: 0` to keep activations.
+- Shorten older discovery receipts and duplicate long tool text on the session
+  surface. Preserve original events and the newest full result. Set
+  `trimToolHistory: false` to disable future replacements.
+
+- Add opt-in background classification for new or changed deferred tool
+  definitions. Reuse cached routes, reconcile after completed turns and
+  show counts in Web without adding messages to the conversation.
+
+- Browse scoped tools by group and topic. Keep the initial index within 300
+  UTF-16 code units and suggest up to three names across diverse groups.
+  Rank using route topics and Chinese terms, keep activation receipts short
+  and use non-reasoning classification when the adapter supports it.
+  Support reviewed offline toolRoutes and read-only previews of required inputs.
+- Load one result per keyword query by default. Use top_k for broader
+  activation. Read-only queries still preview five alternatives by default.
+- Refresh silently added tools before capturing the next tool declaration.
+
 ## [0.3.5] - 2026-12-21
 
 - Refresh the scoped catalog before tool discovery and activation, including
@@ -247,6 +273,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `defer_execute_tool`, the `tools/pre-execute` guard, and the
   `Defer(...)` / `NoDefer(...)` / `deferToolLoading` configuration surface.
 
+[0.4.0]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.4.0
+[0.3.5]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.5
 [0.3.4]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.4
 [0.3.3]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.3
 [0.3.2]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.2

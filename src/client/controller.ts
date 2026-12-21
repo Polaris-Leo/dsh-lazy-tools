@@ -22,7 +22,7 @@ import type { ConfigForm, ConfigFormSnapshot, FieldSpec, SettingsFieldState, Set
 import { resolveDeferPatterns } from '../preset.ts'
 
 /** Fields this page edits, in render order. */
-export const FIELDS = ['defer', 'noDefer', 'autoTune', 'autoTuneWindowDays', 'autoTuneTopN', 'autoTuneMinSamples'] as const
+export const FIELDS = ['defer', 'noDefer', 'autoTune', 'autoClassify', 'autoTuneWindowDays', 'autoTuneTopN', 'autoTuneMinSamples'] as const
 
 /** One editable field name. */
 export type FieldName = (typeof FIELDS)[number]
@@ -113,7 +113,7 @@ export function numberField(field: string): FieldSpec {
 export function booleanField(field: string): FieldSpec {
   return {
     field,
-    format: (value) => (value === false ? 'false' : 'true'),
+    format: (value) => String(typeof value === 'boolean' ? value : field !== 'autoClassify'),
     parse: (text) => ({ kind: 'set', value: text === 'true' }),
   }
 }
@@ -247,6 +247,7 @@ export class LazyToolsController {
       defer: this.fieldState('defer'),
       noDefer: this.fieldState('noDefer'),
       autoTune: this.booleanState('autoTune'),
+      autoClassify: this.booleanState('autoClassify'),
       autoTuneWindowDays: this.fieldState('autoTuneWindowDays'),
       autoTuneTopN: this.fieldState('autoTuneTopN'),
       autoTuneMinSamples: this.fieldState('autoTuneMinSamples'),
@@ -429,6 +430,7 @@ export class LazyToolsController {
 export interface LazyToolsProjection extends SettingsFormState {
   defer: SettingsFieldState
   noDefer: SettingsFieldState
+  autoClassify: SettingsFieldState
   autoTune: SettingsFieldState
   autoTuneWindowDays: SettingsFieldState
   autoTuneTopN: SettingsFieldState

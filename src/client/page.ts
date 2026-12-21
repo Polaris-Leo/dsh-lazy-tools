@@ -2,7 +2,7 @@
  * The lazy-tools configuration, rendered as this plugin's page on the Plugins page.
  *
  * The page is a thin view over {@link LazyToolsController}: it draws the plugin's
- * six fields and hands every interaction back as an action. It renders the
+ * fields and hands every interaction back as an action. It renders the
  * shared `SettingsForm` frame so it matches the other settings pages — one save
  * control, staged edits, the read-only and unavailable notices — rather than
  * inventing its own chrome.
@@ -222,6 +222,15 @@ export function LazyToolsCard(props: LazyToolsCardProps): unknown {
         // boolean spec is what gives 'true'/'false' their meaning here.
         onEdit: (text: string) => { props.edit('autoTune', text) },
         onReset: () => { props.resetField('autoTune') },
+      }),
+      SettingsSwitchField({
+        id: 'plugin-config-lazy-tools-autoClassify',
+        label: t('autoClassify'),
+        hint: t('autoClassifyHint'),
+        ...fieldProps,
+        ...state.autoClassify,
+        onEdit: (text: string) => { props.edit('autoClassify', text) },
+        onReset: () => { props.resetField('autoClassify') },
       }),
       SettingsValueField({
         id: 'plugin-config-lazy-tools-window-days',

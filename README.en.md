@@ -7,7 +7,7 @@
 A `tool_search` + `defer_execute_tool` overlay that keeps tool schemas out of
 the model's context until they are actually needed.
 
-*Reduce token usage · shrink the context window · keep tooling discoverable*
+*Load tools on demand and leave more context for conversation, code and evidence*
 
 [![CI](https://github.com/Polaris-Leo/dsh-lazy-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/Polaris-Leo/dsh-lazy-tools/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -39,9 +39,31 @@ plugin measures real usage per project and keeps each project's most-used tools
 active while deferring the rest, so every project converges on the set that fits
 it.
 
-Deferred tools are removed from the **tool list the model sees**, so their
-schemas (and names) never reach the model context. The model discovers them on
-demand through `tool_search`, then calls them directly after activation.
+The default preset keeps official tools and selected integrations active.
+For a maximum-deferral test in an isolated profile, set `defer: ['Defer(*)']`,
+`noDefer: []` and `autoTune: false`. This adds a step for commonly used tools.
+Deferral works with `autoClassify` off. Use `list: true` to compare candidates.
+A large `top_k` or multiple queries can load many definitions into later requests.
+
+The model's tool list carries full schemas for resident and activated tools.
+The DSH runtime index is capped at 300 UTF-16 code units. Up to four
+on-demand tools appear with exact names and summaries of up to 60 characters
+if all rows fit. Larger indexes show groups and up to three candidate names. More than six groups omit counts.
+For up to three groups, the index keeps short keywords and at most one name, skipping ties.
+
+Browse with `tool_search({group:"/"})`, then `group:"files"`. Groups with more
+than five tools and multiple topics first show paths like `files/search`.
+Pass that path as the group to see tools, status and required input names.
+Small or single-topic groups skip the intermediate step. Group pages hold
+five items. A group name cannot activate a tool. Search by capability or
+activate an exact name to skip browsing. Each query loads the top match by
+default. Previews return up to five matches per query. Set `top_k` to override.
+
+For example, to read the output of a background job, preview descriptions and
+required inputs with `tool_search({list:true, queries:["background job output"]})`
+or browse `tool_search({list:true, group:"jobs"})`. Once the name is known,
+activate it directly with e.g. `defer_execute_tool({toolName:"queue_log"})`.
+Use its actual declaration on the next step. Activation alone does not run it.
 
 The plugin adds a DSH restriction for each agent. Native mode declares tools
 directly. PTC mode declares program bindings in the `run_code` SDK section.
@@ -54,8 +76,8 @@ This is a **pure exposure-control layer**:
 - Deferred tools are ordinary registry tools (host composition, agent preset,
   third-party/MCP tools); this plugin only observes their `name` /
   `description` / `parameters` in the agent’s registry for discovery.
-- It **cannot proxy execution** — `tool_search` / `defer_execute_tool` only
-  *activate* a tool, after which the model calls that tool directly.
+- The model uses `tool_search` to discover tools and either guard to activate
+  them. The model then calls the activated tool directly.
 
 Because it is implemented purely at the agent layer, it works with **any model
 and any provider** (DeepSeek, OpenAI, Anthropic, Gemini, …) and does not depend
@@ -64,9 +86,9 @@ or OpenAI's deferred-tool input items.
 
 ## Features
 
-- 🔍 **On-demand discovery** — `tool_search` looks tools up by exact name
-  (`tool_names`) or by keyword (`queries`, Chinese and English), activating a
-  match when found.
+- 🔍 **On-demand discovery** — `tool_search({ list: true })` browses the current
+  agent's catalog without activating tools. Use exact names (`tool_names`) or
+  keywords (`queries`, Chinese and English) to find and activate matches.
 - ⚡ **Lazy activation** — matched tools are recorded in the agent's activation
   set and become directly callable from the next model request.
 - ⚡ **Activate by name** — `defer_execute_tool` activates a known tool by its
@@ -99,7 +121,7 @@ Install from [npm](https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools).
 Use the profile name that matches your installation.
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.3.5
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.4.0
 ```
 
 Build and link the plugin from your local checkout:
@@ -158,10 +180,14 @@ CodeBuddy-style syntax:
 |---|---|---|---|
 | `defer` | `string[]` | see Defaults | Tool names or `Defer(pattern)` entries to defer. Bare names are equivalent to `Defer(name)`. `*` is the only wildcard — `Defer(*)` defers everything except the guard tools. |
 | `noDefer` | `string[]` | see Defaults | Tool names or `NoDefer(pattern)` entries that must stay directly callable. Bare names are equivalent to `NoDefer(name)`. **Always wins over `defer`.** |
+| `autoClassify` | `boolean` | `false` | Use the current model to classify unfamiliar deferred tools in the background. Uses extra tokens. Takes effect on save. |
 | `autoTune` | `boolean` | `true` | Whether to derive and apply `defer`/`noDefer` from project session history. See Per-project auto-tuning. |
 | `autoTuneWindowDays` | `number` | `30` | Length of the history window in days. |
 | `autoTuneTopN` | `number` | `20` | How many of the most-used tools stay active. |
 | `autoTuneMinSamples` | `number` | `200` | In-window calls required before the configuration may be rewritten. |
+| `toolRoutes` | route array | `[]` | Manual routes for browsing and keyword ranking. Restart the profile to apply. |
+| `idleTurns` | nonnegative integer | `1` | Idle turns before an activated tool expires. Set to `0` to disable expiry. |
+| `trimToolHistory` | boolean | `true` | Trim old lookups, duplicate long text, superseded catalogs and closed tool updates. |
 | `skillCatalogLimit` | nonnegative integer | `0` | Maximum entries in the compact skill catalog. `0` keeps the DSH catalog. |
 
 Modifiers are case-insensitive (`defer(bash)` ≡ `Defer(bash)`). Precedence
@@ -170,6 +196,18 @@ Modifiers are case-insensitive (`defer(bash)` ≡ `Defer(bash)`). Precedence
 > **Want to switch deferring off entirely?** Write `defer: []`. No separate switch
 > is needed — an empty list already says "defer nothing", and a second boolean
 > could only ever contradict it.
+
+### Tools and history in long sessions
+
+Restart the profile to apply these options. By default, a tool activated or used in turn 1 is still available throughout turn 2. Without another activation or attempted use in turn 2, its native declaration and PTC binding expire before turn 3. Multiple model steps in one turn share that clock. Resident tools, host permissions and other agents are unaffected.
+
+Expired tools remain searchable within the current scope. Relevant candidates show a reload hint. Search with `tool_search({queries:["search files"]})` or activate a known name with `defer_execute_tool({toolName:"glob"})`. Use the current schema on the next step. Removed or denied tools cannot be restored by discovery.
+
+For explicitly deprecated aliases with a visible replacement and the same parameter schema, ordinary searches prefer the current name. Exact legacy names remain usable under their own permissions. Group listings keep both names. Candidate ranking samples both ends of long messages and leaves the original text intact.
+
+With deferral active and a host token meter, cleanup folds superseded catalog snapshots only when the format is recognized and all other context sections match. It keeps the latest snapshot and changes in the environment. It pairs single-tool additions and removals for expired tools, leaving open, mixed and current-turn updates intact.
+
+For tool results, cleanup preserves the current and previous turns. It shortens older verbose discovery receipts. For other tools it folds only identical successful single-block text of at least 512 UTF-16 code units from the same tool, keeping the newest full copy. Unique business results, failures, images and mixed content are left intact. The original events remain in the session log. Turning cleanup off prevents future replacements and leaves earlier projections in place.
 
 ### On-demand skill discovery
 
@@ -206,11 +244,11 @@ visible on the other, and a save is a single write.
 > this because the app supplies it (not installed), so it gets no package card at
 > all. Both are registered so that whichever card you open can be configured.
 
-Its six fields map one-to-one onto the table above. `defer` and `noDefer` are
+The page has seven editable fields. `defer` and `noDefer` are
 **comma-separated** boxes (for example `Defer(*), web_fetch, glob`); newlines work
 too, and the two may be mixed. Leaving one empty clears the key and restores the
 value the composition layer supplies, rather than writing an empty array.
-`autoTune` is a switch; the remaining three are number inputs. Nothing is written
+`autoTune` and `autoClassify` are switches. The remaining three are number inputs. Nothing is written
 until you press **Save**; leaving the page drops the draft.
 
 While the pattern pair is unconfigured, the `defer` and `noDefer` boxes show the
@@ -396,7 +434,7 @@ config:
 
 | Component | Role |
 |---|---|
-| `tool_search` | `queries` searches deferred tools by keyword in Chinese or English and activates matches. `tool_names` looks up exact names, including already available tools. The result text shows up to 10 matches with their names, statuses, and descriptions, and reports how many it omitted. Provider descriptions are untrusted metadata, capped at 120 characters after collapsing whitespace. |
+| `tool_search` | `{ list: true }` browses the current catalog in name order without activating tools. Each page shows up to 10 names, descriptions, required inputs and statuses. With `list:true`, filter by `group`, `queries` or `tool_names` without activating. Keep filters when paging. Pass the returned `nextAfter` as `after` for the next page. Outside browse mode, `queries` searches deferred tools in Chinese or English and activates matches. `tool_names` activates exact names. Previews show up to 10 descriptions capped at 120 characters. Activation displays names, statuses and essential hints. Full schemas follow in the next request. |
 | `defer_execute_tool` | Activates a deferred tool by exact name so the model can call it directly. Useful for activating a tool the model already knows about. |
 | Hiding | A DSH scope restriction removes inactive inherited tools from native declarations and PTC bindings. |
 | Interception | At dispatch, DSH rejects tools that the current model step did not declare. |
@@ -404,10 +442,52 @@ config:
 | Resolving the effective config | When auto-tuning is enabled, a saved project ranking for the agent's `cwd` overrides the global rules. Otherwise, the global rules apply. Saved rankings are read during installation and can apply on the first request. |
 | Auto-tuning | On session start (at most once per project per day) scans that project's history in the background, writes the top-ranked tools to the per-project store, and immediately re-ranks that project's agents. |
 
+### Background classification
+
+Enable **Classify tools in the background** and save, or set `autoClassify: true`.
+The default is off. Only deferred tools in a live agent's scope qualify.
+Reviewed built-ins and manual `toolRoutes` take priority. Search and local
+groups work immediately. Registration changes coalesce for about 100 ms.
+The worker takes up to eight definitions at a time from idle agents and
+rechecks the catalog after each turn, including interruptions. Group browsing includes both resident and deferred tools in scope, excluding internal guards.
+
+Check that the active model may receive tool names, shortened descriptions
+and up to 12 parameter names, types, required flags and descriptions.
+Requests have no chat history, argument values, defaults, results or tool
+access. Routes inform browsing and keyword ranking. If the adapter offers `off`, the worker disables reasoning for that request and caps output at 512 tokens. Web shows classified, pending and
+fallback counts for the current eligible set below the latest completed
+turn. No background prompts or replies appear in chat.
+
+The cache in `DSH_HOME/lazy-tools/tool-routes.json` holds up to 2,048
+fingerprints and routes keyed by model and definition summary. Definitions beyond the active limit use local groups. Only failures
+retry after two seconds. After a second failure, local routes remain usable
+and a refresh can retry after five minutes. Disabling the feature cancels
+queued and in-flight work and restores local routes, preserving the disk cache.
+
+### Offline classification
+
+A DSH agent with no tools classified the rc.4 standard catalog once from
+names and short descriptions. The reviewed routes ship with the plugin.
+By default new tools use local heuristics without model calls. For custom deployments, ask a trusted agent to
+group approved metadata by capability with each name appearing once. Review
+its output before adding entries under the `lazy-tools` config.
+
+```yaml
+toolRoutes:
+  - route: files/archive
+    names: [archive_find, archive_read]
+```
+
+Roots are `files`, `jobs`, `agents`, `planning`, `communication`, `development`,
+`media`, `web`, `data`, `memory`, `office` and `other`. Topics start with a lowercase letter and
+use up to 24 lowercase ASCII letters, digits, underscores or hyphens.
+Invalid paths are ignored. The last valid assignment wins. Routing does
+not grant access or change activation policy.
+
 ### Flow
 
 ```
-Prompt: only the guards + always-on core schemas are visible (the zero-config default)
+Prompt: guard and always-on schemas, plus a compact on-demand tool index
    │
    ▼
 model: tool_search({ tool_names: ["todo_write"] })
@@ -421,9 +501,10 @@ next turn: model calls todo_write directly (full schema now in the tools list)
 - **Activation applies from the next model step.** The current step already
   captured its tool declarations and PTC bindings. Call the activated tool on
   the next model step, after the activation result comes back.
-- **Deferred tools are invisible until searched.** The model does not see
-  deferred tools' names; it relies on `tool_search`'s retrieval to discover
-  them.
+- **The catalog stays discoverable.** Activated tools stay in the index to avoid
+  repeated snapshots. Current declarations determine readiness. `tool_search` pages through the complete catalog currently
+  reachable by the agent. When the host uses a complete custom system prompt,
+  the `tool_search` declaration still describes how to browse.
 - **Scope restrictions compose.** The agent's registry applies the plugin's
   restriction alongside restrictions from the host and ancestor scopes. A
   lookup returns `not_found` for a tool denied by another restriction.
@@ -431,10 +512,9 @@ next turn: model calls todo_write directly (full schema now in the tools list)
   Web/Desktop surfaces every model-facing tool is mounted by a preset), MCP
   servers, and tools registered after the agent was created all go through the
   same deferral/search path.
-- **PTC presentation degrades to a no-op.** An agent presented in `ptc` mode
-  only sees the reserved `run_code` transport (pinned as a guard, never
-  deferred) and reaches other capabilities through the generated SDK; deferral
-  does not hide them there — it does not error, it simply has no effect.
+- **PTC mode calls through `run_code`.** The model uses
+  `tools.tool_search(...)` inside the program. Activated tools appear in the SDK
+  bindings on the next step.
 - **State is not persisted across sessions.** The loaded-tool set lives only
   for the current process; a resumed/forked agent re-defers per configuration.
   This avoids writing custom session events that are not registered in

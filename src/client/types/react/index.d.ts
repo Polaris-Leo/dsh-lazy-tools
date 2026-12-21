@@ -3,7 +3,7 @@
  * browser bundle uses to compose its switch field.
  *
  * React is a frozen browser module supplied by the host, not a dependency of
- * this plugin. Keeping the declaration to the one factory used here avoids
+ * this plugin. Declaring just the factory and hooks used here avoids
  * pulling React's full type package into a headless plugin.
  */
 export function createElement(
@@ -11,3 +11,6 @@ export function createElement(
   props?: Record<string, unknown> | null,
   ...children: unknown[]
 ): unknown
+
+export function useEffect(effect: () => void | (() => void), dependencies: readonly unknown[]): void
+export function useState<T>(initial: T): [T, (next: T) => void]

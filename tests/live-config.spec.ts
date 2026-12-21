@@ -24,6 +24,7 @@ import type { Fiber } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createUserMessage, LlmAdapter, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -125,6 +126,94 @@ async function execute(ctx: Context, agent: Agent, name: string): Promise<ToolEx
 }
 
 describe('live configuration edits', () => {
+  it('resumes pending classification after a failed foreground request', async () => {
+    const { ctx, createAgent } = await harness({ autoTune: false, autoClassify: true })
+    let classified = 0
+    ctx.llm.registerAdapter(['mock'], new class extends LlmAdapter {
+      async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+        if (options.purpose !== 'lazy-tools-classify') {
+          ctx.tools.register(fixture('during_failure', 'Search the media catalog'))
+          await new Promise(resolve => setTimeout(resolve, 200))
+          throw new Error('interrupted request')
+        }
+        classified++
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: '{"0":"media/search"}' } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+    }())
+    const agent = await createAgent()
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Start' }] }))
+    await agent.whenIdle()
+    expect(classified).toBe(0)
+    await vi.waitFor(() => expect(classified).toBe(1))
+  })
+
+  it('registers the Web RPC and reports only the matching completed session', async () => {
+    const handle = vi.fn()
+    const { ctx, createAgent } = await harness({ autoTune: false, autoClassify: true }, undefined, ctx => {
+      ctx.provide('webServer', {} as never)
+      ctx.provide('connection', { rpc: { handle } } as never)
+    })
+    ctx.llm.registerAdapter(['mock'], new class extends LlmAdapter {
+      async *stream(): AsyncIterable<StreamChunk> { yield { type: 'finish', reason: { kind: 'stop' } } }
+    }())
+    ctx.tools.register(fixture('unknown_a', 'Report daily attendance.'))
+    const agent = await createAgent()
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Start' }] }))
+    await agent.whenIdle()
+    const call = handle.mock.calls.find(([channel]) => channel === '/lazy-tools-classification')
+    expect(call).toBeDefined()
+    const rpc = call![1]
+    expect(await rpc('current', { sessionId: agent.session.id })).toMatchObject({ ok: true, value: { turn: 1, pending: 1 } })
+    expect(await rpc('current', { sessionId: 'another-session' })).toEqual({ ok: true, value: null })
+  })
+
+  it('uses a sessionless definition-only classifier, immediately falling back while pending', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'lazy-routing-'))
+    tempDirs.push(home)
+    const { ctx, plugin, createAgent } = await harness({ autoTune: false }, { home, cwd: home })
+    const requests: GenerateOptions[] = []
+    const reply = Promise.withResolvers<void>()
+    ctx.llm.registerAdapter(['mock'], new class extends LlmAdapter {
+      async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+        requests.push(options)
+        await reply.promise
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: '{"0":"data/metrics"}' } }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+    }())
+    const agent = await createAgent()
+    const before = await agent.session.readEvents()
+    const browse = async (group: string) => {
+      const result = await executeTool(ctx, agent, 'tool_search', { group })
+      return result.isError ? undefined : result.value
+    }
+    ctx.tools.register(fixture('unknown_a', 'Report daily attendance.'))
+    expect(await browse('data')).toMatchObject({ matches: [{ name: 'unknown_a' }] })
+    expect(requests).toHaveLength(0)
+    settingsSave(ctx, plugin, { autoTune: false, autoClassify: true })
+    await vi.waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0].purpose).toBe('lazy-tools-classify')
+    expect(requests[0].sessionId).toBeUndefined()
+    expect(requests[0].tools).toEqual([])
+    expect(requests[0].messages).toHaveLength(1)
+    const prompt = JSON.stringify(requests[0].messages)
+    expect(prompt).toContain('Report daily attendance')
+    expect(prompt).not.toContain(home)
+    expect(await browse('data/metrics')).toMatchObject({ matches: [] })
+    reply.resolve()
+    await vi.waitFor(async () => expect(await browse('data/metrics')).toMatchObject({
+      matches: [{ name: 'unknown_a', status: 'deferred' }],
+    }))
+    expect(await agent.session.readEvents()).toEqual(before)
+    expect(ctx.agents.list()).toHaveLength(1)
+    expect(await offered(ctx, agent)).not.toContain('unknown_a')
+    settingsSave(ctx, plugin, { autoTune: false, autoClassify: false })
+    expect(await browse('data/metrics')).toMatchObject({ matches: [] })
+  })
+
   it('starts from the shipped preset: a coding core stays callable', async () => {
     const { ctx, createAgent } = await harness({})
     for (const name of ['read', 'write', 'bash', 'glob', 'mcp_probe']) ctx.tools.register(fixture(name, name))

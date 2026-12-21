@@ -31,6 +31,8 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 
+import { ClassificationTail } from './classification-status.ts'
+import type { StatusClient } from '../status.ts'
 import { LazyToolsController } from './controller.ts'
 import { LazyToolsCard } from './page.ts'
 // Ambient declarations for the browser services this page uses.
@@ -78,7 +80,7 @@ const ITEM_ORDER = 40
 const PACKAGE_NAME = '@nakiripolaris/dsh-lazy-tools'
 
 /** Services this browser plugin requires. */
-export const inject = ['slots', 'locale', 'configForms'] as const
+export const inject = ['slots', 'locale', 'configForms', 'connection'] as const
 
 /** Locale copy, keyed by language. */
 const en = {
@@ -88,6 +90,11 @@ const en = {
   deferHint: 'Comma-separated. A bare name defers that tool; `*` matches any characters, so `Defer(*)` defers everything except the guards. Leave blank to defer nothing.',
   noDefer: 'Always-callable tools',
   noDeferHint: 'Comma-separated. These stay in the model’s tool list even when a `defer` pattern matches them, because `noDefer` wins over `defer`.',
+  classified: 'Tools classified',
+  pending: 'Pending',
+  fallback: 'Local fallback',
+  autoClassify: 'Classify tools in the background',
+  autoClassifyHint: 'Send new or changed deferred tool names, descriptions and parameter summaries to the active model. This uses additional tokens. No chat history is included.',
   autoTune: 'Tune from session history',
   autoTuneHint: 'Rank this project’s most-used tools from its own recent sessions and keep those callable, deferring the rest.',
   windowDays: 'History window (days)',
@@ -116,6 +123,11 @@ const zh = {
   deferHint: '以逗号分隔。只写名称表示延迟该工具；`*` 匹配任意字符，因此 `Defer(*)` 表示除守卫工具外全部延迟。留空表示不延迟任何工具。',
   noDefer: '始终可调用的工具',
   noDeferHint: '以逗号分隔。即使某条 `defer` 规则命中，这些工具仍保留在模型的工具列表中，因为 `noDefer` 的优先级高于 `defer`。',
+  classified: '工具已分类',
+  pending: '处理中',
+  fallback: '本地兜底',
+  autoClassify: '后台自动分类工具',
+  autoClassifyHint: '将新增或变更的待加载工具名称、描述和参数摘要发给当前模型。会额外消耗 token，不包含聊天记录。',
   autoTune: '根据会话历史自动调整',
   autoTuneHint: '统计本项目近期会话中最常用的工具，保持其可直接调用，其余延迟加载。',
   windowDays: '历史窗口（天）',
@@ -182,7 +194,8 @@ export function apply(ctx: Context): void {
  * @returns the disposer removing the registrations.
  */
 function registerPage(ctx: Context): () => void {
-  const controller = new LazyToolsController(ctx.configForms.get(LAZY_TOOLS_NS))
+  const form = ctx.configForms.get(LAZY_TOOLS_NS)
+  const controller = new LazyToolsController(form)
   const face = controller.inject()
   const item = ctx.slots.inject('plugins.item', () =>
     ctx.slots.register(
@@ -210,7 +223,21 @@ function registerPage(ctx: Context): () => void {
       LazyToolsCard as never,
     ),
   )
+  const tail = ctx.slots.inject('conversation.chat.turnTail', () =>
+    ctx.slots.register({
+      name: 'conversation.chat.turnTail',
+      id: 'lazy-tools/classification',
+      locale: NS,
+      inject: sessionId => ({
+        sessionId: typeof sessionId === 'string' ? sessionId : undefined,
+        form,
+        connection: (ctx as unknown as { connection: StatusClient }).connection,
+        t: ctx.locale.bind(NS),
+      }),
+    }, ClassificationTail as never),
+  )
   return () => {
+    tail()
     item()
     bundle()
     controller.dispose()
