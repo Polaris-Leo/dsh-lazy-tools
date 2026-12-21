@@ -150,16 +150,16 @@ export class ClassificationAgent {
   }
 
   private needsRoute(key: string) {
-    return this.requested.has(key) || !this.cache.has(key)
+    return this.requested.has(key) || (!this.cache.has(key) && this.failures.get(key)?.retryAt !== Infinity)
   }
 
   // A failed replacement can still have a usable, older route in cache.
   // Keep it addressable for retry without counting it as queued work.
   private phase(key: string): Phase {
     if (this.running.has(key)) return 'running'
-    if (!this.needsRoute(key)) return 'done'
     if (!this.eligible.has(key)) return 'capacity'
-    return (this.failures.get(key)?.count ?? 0) >= 2 ? 'failed' : 'pending'
+    if ((this.failures.get(key)?.count ?? 0) >= 2) return 'failed'
+    return this.needsRoute(key) ? 'pending' : 'done'
   }
 
   phaseOf(tool: ToolSchema) {
@@ -320,7 +320,11 @@ export class ClassificationAgent {
               this.lastWarning = Date.now()
               this.ctx.logger.warn('lazy-tools: repeated classification failure, using local routes')
             }
-            this.failures.set(key, { count, retryAt: Date.now() + (count === 1 ? 2000 : 300_000) })
+            // A confirmed manual job permits one retry. Never replay it on
+            // later catalog refreshes. A new confirmation clears the failure.
+            const manualFinished = count >= 2 && this.requested.delete(key)
+            const retryAt = manualFinished ? Infinity : Date.now() + (count === 1 ? 2000 : 300_000)
+            this.failures.set(key, { count, retryAt })
           }
         }
         if (changed.size && this.path) {

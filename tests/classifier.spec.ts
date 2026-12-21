@@ -186,6 +186,27 @@ describe('background classification', () => {
     expect(JSON.stringify(batches)).not.toContain('sensitive')
   })
 
+  it.each([true, false])('retires a failed manual request even after cooldown (cached: %s)', async cached => {
+    const initial = cached ? ['{"0":"files/read"}'] : ['{}', '{}']
+    const { worker, requests } = setup([...initial, '{}', '{}', '{"0":"data/query"}'])
+    const { agent } = owner()
+    const item = tool('lookup')
+    worker.observe(agent, [item])
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(worker.request(cached ? 'reclassify' : 'retry')).toBe(true)
+    await vi.advanceTimersByTimeAsync(310_000)
+    worker.observe(agent, [item])
+    await vi.advanceTimersByTimeAsync(500)
+    expect(requests).toHaveLength(initial.length + 2)
+    expect(worker.lookup(item)).toBe(cached ? 'files/read' : undefined)
+    expect(worker.summary()).toMatchObject({ busy: false, progress: { failed: 1, pending: 0 } })
+    expect(worker.request('retry')).toBe(true)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(worker.lookup(item)).toBe('data/query')
+    expect(worker.summary().progress.done).toBe(1)
+    worker.dispose()
+  })
+
   it('confirms only models receiving failed definitions', async () => {
     const { worker, requests } = setup(['{"0":"files/read"}', '{}', '{}', '{"0":"web/fetch"}'])
     const a = owner(), b = owner()
@@ -199,6 +220,7 @@ describe('background classification', () => {
     expect(worker.request('retry')).toBe(true)
     await vi.advanceTimersByTimeAsync(200)
     expect(requests).toHaveLength(4)
+    expect(requests[3]).toMatchObject({ provider: 'mock', model: 'second' })
     expect(worker.summary().retryModels).toEqual([])
   })
 

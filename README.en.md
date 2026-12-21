@@ -121,7 +121,7 @@ Install from [npm](https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools).
 Use the profile name that matches your installation.
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.4.0
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.5.0
 ```
 
 Build and link the plugin from your local checkout:
@@ -465,8 +465,9 @@ Open **Plugins → Lazy tools** and look below the automatic classification swit
 
 The cache in `DSH_HOME/lazy-tools/tool-routes.json` holds up to 2,048
 fingerprints and routes keyed by model and definition summary. Definitions beyond the active limit use local groups. Only failures
-retry after two seconds. After a second failure, local routes remain usable
-and a refresh can retry after five minutes. Disabling the feature cancels
+retry after two seconds. After a second failure, existing routes remain usable.
+A refresh can retry automatic classification after five minutes. Failed manual
+jobs require a new confirmation during the current run. Disabling the feature cancels
 queued and in-flight work and restores local routes, preserving the disk cache.
 
 ### Offline classification
