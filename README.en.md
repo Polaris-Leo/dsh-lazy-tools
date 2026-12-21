@@ -174,6 +174,7 @@ CodeBuddy-style syntax:
 |---|---|---|---|
 | `defer` | `string[]` | see Defaults | Tool names or `Defer(pattern)` entries to defer. Bare names are equivalent to `Defer(name)`. `*` is the only wildcard — `Defer(*)` defers everything except the guard tools. |
 | `noDefer` | `string[]` | see Defaults | Tool names or `NoDefer(pattern)` entries that must stay directly callable. Bare names are equivalent to `NoDefer(name)`. **Always wins over `defer`.** |
+| `autoClassify` | `boolean` | `false` | Use the current model to classify unfamiliar deferred tools in the background. Uses extra tokens. Takes effect on save. |
 | `autoTune` | `boolean` | `true` | Whether to derive and apply `defer`/`noDefer` from project session history. See Per-project auto-tuning. |
 | `autoTuneWindowDays` | `number` | `30` | Length of the history window in days. |
 | `autoTuneTopN` | `number` | `20` | How many of the most-used tools stay active. |
@@ -223,11 +224,11 @@ visible on the other, and a save is a single write.
 > this because the app supplies it (not installed), so it gets no package card at
 > all. Both are registered so that whichever card you open can be configured.
 
-Its six fields map one-to-one onto the table above. `defer` and `noDefer` are
+The page has seven editable fields. `defer` and `noDefer` are
 **comma-separated** boxes (for example `Defer(*), web_fetch, glob`); newlines work
 too, and the two may be mixed. Leaving one empty clears the key and restores the
 value the composition layer supplies, rather than writing an empty array.
-`autoTune` is a switch; the remaining three are number inputs. Nothing is written
+`autoTune` and `autoClassify` are switches. The remaining three are number inputs. Nothing is written
 until you press **Save**; leaving the page drops the draft.
 
 While the pattern pair is unconfigured, the `defer` and `noDefer` boxes show the
@@ -421,12 +422,33 @@ config:
 | Resolving the effective config | When auto-tuning is enabled, a saved project ranking for the agent's `cwd` overrides the global rules. Otherwise, the global rules apply. Saved rankings are read during installation and can apply on the first request. |
 | Auto-tuning | On session start (at most once per project per day) scans that project's history in the background, writes the top-ranked tools to the per-project store, and immediately re-ranks that project's agents. |
 
+### Background classification
+
+Enable **Classify tools in the background** and save, or set `autoClassify: true`.
+The default is off. Only deferred tools in a live agent's scope qualify.
+Reviewed built-ins and manual `toolRoutes` take priority. Search and local
+groups work immediately. Registration changes coalesce for about 100 ms.
+The worker takes up to eight definitions at a time from idle agents and
+rechecks the catalog after each completed turn.
+
+Check that the active model may receive tool names, shortened descriptions
+and up to 12 parameter names, types, required flags and descriptions.
+Requests have no chat history, argument values, defaults, results or tool
+access. Routes affect browsing only. Web shows classified, pending and
+fallback counts for the current eligible set below the latest completed
+turn. No background prompts or replies appear in chat.
+
+The cache in `DSH_HOME/lazy-tools/tool-routes.json` holds up to 2,048
+fingerprints and routes keyed by model and definition summary. Only failures
+retry after two seconds. After a second failure, local routes remain usable
+and a refresh can retry after five minutes. Disabling the feature cancels
+queued and in-flight work and restores local routes, preserving the disk cache.
+
 ### Offline classification
 
 A DSH agent with no tools classified the rc.4 standard catalog once from
 names and short descriptions. The reviewed routes ship with the plugin.
-New tools use local heuristics. Classification at runtime makes no model calls
-and sends no catalog data. For custom deployments, ask a trusted agent to
+By default new tools use local heuristics without model calls. For custom deployments, ask a trusted agent to
 group approved metadata by capability with each name appearing once. Review
 its output before adding entries under the `lazy-tools` config.
 

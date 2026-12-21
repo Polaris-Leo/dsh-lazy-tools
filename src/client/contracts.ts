@@ -195,7 +195,7 @@ export interface SlotRegistrationOptions {
   /** Dictionary namespace this entry's copy comes from. */
   locale?: string
   /** Build the business props the component receives. */
-  inject?: () => object
+  inject?: (sessionId?: unknown) => object
 }
 
 declare module '@deepseek-ai/cordis' {

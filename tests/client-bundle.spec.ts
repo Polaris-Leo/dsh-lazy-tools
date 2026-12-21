@@ -152,7 +152,7 @@ describe.skipIf(!built)('built client bundle', () => {
 
   it('exports the face the kernel activates', () => {
     expect(typeof face.apply).toBe('function')
-    expect(face.inject).toEqual(['slots', 'locale', 'configForms'])
+    expect(face.inject).toEqual(['slots', 'locale', 'configForms', 'connection'])
     expect(face.LAZY_TOOLS_NS).toBe('lazy-tools')
   })
 
@@ -172,7 +172,8 @@ describe.skipIf(!built)('built client bundle', () => {
     const log = runApply(face)
     expect(log.watched).toEqual(['lazy-tools'])
     expect(log.formFor).toBe('lazy-tools')
-    expect(log.slots).toEqual(['plugins.item', 'plugins.bundle.config'])
+    expect(log.slots).toEqual(['plugins.item', 'plugins.bundle.config', 'conversation.chat.turnTail'])
+    expect(log.entries[2]?.id).toBe('lazy-tools/classification')
     expect(log.dictionaries).toEqual(['settings.lazyTools'])
 
     const [item, bundle] = log.entries

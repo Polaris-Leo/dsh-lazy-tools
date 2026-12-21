@@ -356,9 +356,9 @@ describe('rendered page', () => {
       'topN',
       'minSamples',
     ])
-    expect(switches.map((field) => field.label)).toEqual(['autoTune'])
+    expect(switches.map((field) => field.label)).toEqual(['autoTune', 'autoClassify'])
     expect(fields).toHaveLength(5)
-    expect(fields.length + switches.length).toBe(6)
+    expect(fields.length + switches.length).toBe(7)
   })
 
   it('renders list fields one entry per line and numbers as numeric controls', () => {
@@ -421,7 +421,7 @@ describe('rendered page', () => {
     // casts the component — so both directions are asserted.
     const page = renderPage({})
     expect(page.fields).toHaveLength(5)
-    expect(page.switches).toHaveLength(1)
+    expect(page.switches).toHaveLength(2)
 
     const summary = renderPage({}, 'summary')
     expect(summary.fields).toHaveLength(0)
@@ -437,7 +437,7 @@ describe('rendered page', () => {
     })
     expect(state.writable).toBe(false)
     expect(fields).toHaveLength(5)
-    expect(switches).toHaveLength(1)
+    expect(switches).toHaveLength(2)
     expect(fields.every((f) => f.disabled)).toBe(true)
     expect(switches.every((f) => f.disabled)).toBe(true)
     const reset = elementNodes(rendered).find((node) => node.type === 'button' && node.props['children'] === 'reset')
@@ -457,7 +457,7 @@ describe('rendered page', () => {
     })
 
     expect(face.hooks.lazyTools.getSnapshot()).toMatchObject({ saving: true, writable: true })
-    expect(switches).toHaveLength(1)
+    expect(switches).toHaveLength(2)
     expect(switches[0]?.disabled).toBe(true)
     const reset = elementNodes(rendered).find((node) => node.type === 'button' && node.props['children'] === 'reset')
     expect(reset?.props['disabled']).toBe(true)
@@ -467,13 +467,24 @@ describe('rendered page', () => {
     expect(face.hooks.lazyTools.getSnapshot().dirty).toBe(false)
   })
 
+  it('keeps background classification opt-in and stages the setting separately', async () => {
+    const { switches, face, writes } = renderPage({})
+    const toggle = switches.find(s => s.label === 'autoClassify')!
+    expect(toggle.checked).toBe(false)
+    toggle.onChange(true)
+    face.save()
+    await vi.waitFor(() => expect(writes[0]).toMatchObject({
+      ops: [{ op: 'set', path: ['autoClassify'], value: true }],
+    }))
+  })
+
   it('renders autoTune as a checked switch instead of a text field', () => {
     const { fields, switches, rendered } = renderPage({
       value: { autoTune: false },
       user: { autoTune: false },
     })
     expect(fields.map((field) => field.label)).not.toContain('autoTune')
-    expect(switches).toHaveLength(1)
+    expect(switches).toHaveLength(2)
     const toggle = switches[0]!
     expect(toggle.label).toBe('autoTune')
     expect(toggle.checked).toBe(false)

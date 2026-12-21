@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Add opt-in background classification for new or changed deferred tool
+  definitions. Reuse cached routes, reconcile after completed turns and
+  show counts in Web without adding messages to the conversation.
+
 - Browse scoped tools by group and topic. Keep the initial index within 480
   UTF-16 code units, with up to one local suggestion for larger catalogs.
   Support reviewed offline toolRoutes and read-only previews of required inputs.

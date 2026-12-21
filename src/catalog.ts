@@ -41,22 +41,28 @@ const GROUPS = [
 
 export type RouteLookup = (tool: ToolSchema) => string
 
-export function createRouter(custom: readonly ToolRoute[] = []): RouteLookup {
+export const routeGroups = [...GROUPS.map(([name]) => name), 'other']
+
+export function validRoute(route: unknown): route is string {
+  return typeof route === 'string' && /^[a-z]+\/[a-z][a-z0-9_-]{0,23}$/.test(route)
+    && routeGroups.includes(route.split('/')[0])
+}
+
+export function assignedRoutes(custom: readonly ToolRoute[] = []): ReadonlyMap<string, string> {
   const routes = new Map<string, string>()
   for (const { route, names } of [...standardRoutes, ...custom]) {
-    if (!/^[a-z]+\/[a-z][a-z0-9_-]{0,23}$/.test(route)) continue
-    if (!route.startsWith('other/') && !GROUPS.some(([group]) => route.startsWith(group + '/'))) continue
+    if (!validRoute(route)) continue
     for (const name of names) routes.set(name, route)
   }
-  return tool => {
-    const assigned = routes.get(tool.name)
-    if (assigned) return assigned
-    const text = (tool.name + ' ' + tool.description.slice(0, 160)).replaceAll('_', ' ').toLowerCase()
-    const group = GROUPS.find(([, pattern]) => pattern.test(text))?.[0] ?? 'other'
-    const action = /\b(list|search|find|lookup|query)\b|搜索|列出/.test(text) ? 'search'
-      : /\b(create|write|delete|edit|update|remove)\b|写入|删除/.test(text) ? 'change' : 'general'
-    return group + '/' + action
-  }
+  return routes
+}
+
+export function localRoute(tool: ToolSchema): string {
+  const text = (tool.name + ' ' + tool.description.slice(0, 160)).replaceAll('_', ' ').toLowerCase()
+  const group = GROUPS.find(([, pattern]) => pattern.test(text))?.[0] ?? 'other'
+  const action = /\b(list|search|find|lookup|query)\b|搜索|列出/.test(text) ? 'search'
+    : /\b(create|write|delete|edit|update|remove)\b|写入|删除/.test(text) ? 'change' : 'general'
+  return group + '/' + action
 }
 
 export function requiredInputs(tool: ToolSchema): string[] {

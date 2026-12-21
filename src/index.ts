@@ -66,7 +66,9 @@ import type { ToolSchema } from '@deepseek-ai/dsh-llm'
 import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import z from '@deepseek-ai/schemastery'
 import { applyDefaultPreset, isGuardTool, resolveDeferConfig, type LazyToolsConfig } from './config.ts'
-import { catalogText, createRouter, type ToolRoute } from './catalog.ts'
+import { assignedRoutes, catalogText, localRoute, type ToolRoute } from './catalog.ts'
+import { ClassificationAgent } from './classifier.ts'
+import { STATUS_CHANNEL, statusHandler, type StatusHost } from './status.ts'
 import { buildTools, type LoadStatus, type ToolsAccess } from './tools.ts'
 import { beforeToolCapture, installMask, readCatalog, type DeferMask } from './dsh-registry.ts'
 import { autoTune, describeOutcome, resolveAutoTuneOptions } from './autotune.ts'
@@ -80,7 +82,7 @@ import './settings.ts'
 /** Cordis plugin name. */
 export const name = 'lazy-tools'
 /** Services required to install a lazy surface on every live agent. */
-export const inject = ['agents', 'tools', 'systemPrompt']
+export const inject = ['agents', 'tools', 'systemPrompt', 'llm']
 
 /** Model-facing discovery and activation tool names. */
 export const TOOL_SEARCH_NAME = 'tool_search'
@@ -94,6 +96,8 @@ export interface Config {
   noDefer?: string[]
   /** Tune and apply project rules from session history. Default true. */
   autoTune?: boolean
+  /** Use a sessionless model request for new deferred tool definitions. Opt in. */
+  autoClassify?: boolean
   /** Days of history the auto-tune ranking covers. Default 30. */
   autoTuneWindowDays?: number
   /** How many top-ranked tools auto-tune keeps active. Default 20. */
@@ -139,6 +143,7 @@ export const Config = z.object({
   defer: z.array(z.string()).default(undefined as unknown as string[]).volatile(),
   noDefer: z.array(z.string()).default(undefined as unknown as string[]).volatile(),
   autoTune: z.boolean().default(true).volatile(),
+  autoClassify: z.boolean().default(false).volatile(),
   autoTuneWindowDays: z.number().default(DEFAULT_WINDOW_DAYS).volatile(),
   autoTuneTopN: z.number().default(DEFAULT_TOP_N).volatile(),
   autoTuneMinSamples: z.number().default(DEFAULT_MIN_SAMPLES).volatile(),
@@ -191,6 +196,7 @@ interface AgentState {
   deferredNames: Set<string>
   /** Names this agent activated under the current defer rules. */
   readonly activated: Set<string>
+  completedTurn?: number
   activationPolicy?: string
   removePreExecute: (() => void) | undefined
   removeSurface: (() => void)[]
@@ -207,7 +213,34 @@ export function apply(ctx: Context, config: LiveConfig): void {
   const states = new Map<Agent, AgentState>()
   const home = ctx.get('profileContext')?.home
   const skillCatalogLimit = config.skillCatalogLimit ?? 0
-  const routeOf = createRouter(config.toolRoutes)
+  const assigned = assignedRoutes(config.toolRoutes)
+  let classifier: ClassificationAgent | undefined
+  const routeOf = (tool: ToolSchema) => assigned.get(tool.name) ?? classifier?.lookup(tool) ?? localRoute(tool)
+  function updateClassifier() {
+    if (config.autoClassify.get()) {
+      classifier ??= new ClassificationAgent(ctx, home ?? process.env.DSH_HOME)
+    } else {
+      classifier?.dispose()
+      classifier = undefined
+    }
+  }
+  updateClassifier()
+
+  // Browser support is optional. No session content crosses this channel.
+  ctx.inject(['connection', 'webServer'], child => {
+    const web = child.extend({ webServer: child.get('webServer') })
+    const connection = web.get('connection') as StatusHost | undefined
+    connection?.rpc.handle(STATUS_CHANNEL, statusHandler(id => {
+      if (!classifier) return null
+      for (const state of states.values()) {
+        if (state.agent.id === id && state.completedTurn !== undefined) {
+          return classifier.status(state.agent, state.completedTurn)
+        }
+      }
+      return null
+    }))
+  })
+
   /**
    * Depth of registry mutations this plugin is performing itself. Every mask
    * swap fires `tools/change`; re-ranking from inside our own swap would loop.
@@ -385,6 +418,15 @@ export function apply(ctx: Context, config: LiveConfig): void {
       if (!keepActivations) state.activated.clear()
       state.activationPolicy = activationPolicy
       state.catalog = catalog
+      if (classifier) {
+        try {
+          classifier.observe(state.agent, catalog.filter(tool => !assigned.has(tool.name)
+            && (deferred.has(tool.name) || state.activated.has(tool.name))))
+        } catch {
+          classifier.remove(state.agent)
+          ctx.logger.warn('lazy-tools: no classification route, using local groups')
+        }
+      }
     } finally {
       muting -= 1
     }
@@ -444,6 +486,19 @@ export function apply(ctx: Context, config: LiveConfig): void {
       const tools = buildTools(access)
       state.removeSurface.push(agent.ctx.tools.register(tools.toolSearch))
       state.removeSurface.push(agent.ctx.tools.register(tools.deferExecuteTool))
+      state.removeSurface.push(agent.ctx.on('session/event', (session, event) => {
+        if (!classifier || session !== agent.session || event.type !== 'turn/end') return
+        if (event.data.reason.kind !== 'completed') return
+        const turn = state.completedTurn = event.data.turn
+        // Re-read after the host finishes committing the turn. A tool may have
+        // appeared during the final dispatch without firing tools/change.
+        setImmediate(() => {
+          if (!classifier || states.get(agent) !== state || state.completedTurn !== turn || agent.status !== 'idle') return
+          try { refresh(state) } catch {
+            ctx.logger.warn('lazy-tools: could not reconcile tools after turn')
+          }
+        })
+      }))
       let task = ''
       state.removeSurface.push(agent.ctx.on('agent/inbox/claimed', ({ agent: current, message }) => {
         if (current !== agent || message.source.kind !== 'user') return
@@ -482,6 +537,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
       })
     } catch (error: unknown) {
       states.delete(agent)
+      classifier?.remove(agent)
       for (const remove of state.removeSurface) remove()
       state.removePreExecute?.()
       state.mask?.dispose()
@@ -494,6 +550,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
     const state = states.get(agent)
     if (state === undefined) return
     states.delete(agent)
+    classifier?.remove(agent)
     for (const remove of state.removeSurface) remove()
     state.removePreExecute?.()
     state.mask?.dispose()
@@ -533,6 +590,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
   // `volatile-update` carries only the paths whose value actually moved, so a
   // no-op save does not churn the catalog.
   ctx.on('loader/volatile-update', () => {
+    updateClassifier()
     if (!config.autoTune.get()) cancelPendingTuning()
     if (muting > 0) return
     for (const state of states.values()) {
@@ -549,6 +607,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
     tuneForAgent(agent)
   }
   ctx.effect(() => () => {
+    classifier?.dispose()
     cancelPendingTuning()
     for (const agent of states.keys()) uninstall(agent)
   }, 'lazy-tools: per-agent registrations')

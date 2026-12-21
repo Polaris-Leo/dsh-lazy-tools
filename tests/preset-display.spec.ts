@@ -79,6 +79,7 @@ describe('config schema', () => {
     // `deferToolLoading` was removed as redundant: `defer: []` already expresses
     // "defer nothing", so a second switch could only ever contradict the list.
     expect([...FIELD_NAMES].sort()).toEqual([
+      'autoClassify',
       'autoTune',
       'autoTuneMinSamples',
       'autoTuneTopN',
