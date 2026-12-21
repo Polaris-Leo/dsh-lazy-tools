@@ -23,8 +23,8 @@ function owner() {
   return { agent: state as unknown as Agent, target, state }
 }
 
-type Answer = string | Promise<string> | { text: string; finish: string }
-function setup(answers: Answer[], efforts?: string[], home?: string) {
+type Answer = string | { text: string; finish: string }
+function setup(answers: (Answer | Promise<Answer>)[], efforts?: string[], home?: string) {
   const requests: GenerateOptions[] = []
   const ctx = {
     logger: { warn: vi.fn() },
@@ -90,6 +90,10 @@ describe('background classification', () => {
     '<think>{"0":"web/guess"}</think>\n{"routes":{"1":"data/query_records","0":"files/read"}}',
     '{"results":[{"id":"1","group":"data","topic":"query_records"},{"id":0,"route":"files/read"}]}',
     '[{"id":1,"route":"data/query_records"},{"id":0,"route":"files/read"}]',
+    '[结果] {"0":{"id":0,"route":"files/read"},"1":{"id":"1","route":"data/query_records"}} [完成]',
+    '{note} [ {"id":1,"route":"data/query_records"},{"id":0,"route":"files/read"} ] [end]',
+    '{"0":{"id":0,"route":"files/read"},"1":{"id":1,"route":"data/query_records"}}',
+    '[1] {"0":"files/read","1":"data/query_records"} [2]',
   ])('accepts unambiguous model variants without extra requests (%#)', async answer => {
     const { worker, requests, batches } = setup([answer])
     const items = [tool('read_docs'), tool('records')]
@@ -104,16 +108,45 @@ describe('background classification', () => {
   it.each([
     '{"1":"files/read","2":"data/query"}',
     '{"0":"files/read","0":"web/search"}',
+    '{"0":{"id":1,"route":"files/read"}}',
+    '{"0":{"id":[0],"route":"files/read"}}',
     '[{"id":0,"route":"files/read"},{"id":0,"route":"web/search"}]',
     '["files/read"]',
     'Example {"0":"files/read"} Answer {"1":"data/query"}',
+    'Example {"0":"files/read"} Answer {"1":',
+    '{"0":"files/read","1":"data/query_records" ]',
     '<think>{"0":"files/read"}',
     '{"0":"unknown/topic","1":"data/fetch; execute"}',
   ])('never guesses ambiguous mappings or accepts unsafe paths (%#)', async answer => {
-    const { worker } = setup([answer])
-    worker.observe(owner().agent, [tool('a'), tool('b')])
+    const { worker, requests, batches } = setup([answer])
+    const tools = [tool('a'), tool('b')]
+    worker.observe(owner().agent, tools)
     await vi.advanceTimersByTimeAsync(200)
+    expect(requests).toHaveLength(1)
+    expect(batches).toEqual([expect.objectContaining({
+      size: 2, succeeded: 0, duration: expect.any(Number), error: expect.stringMatching(/^(invalid|invalidRoute)$/),
+    })])
+    expect(tools.map(t => worker.lookup(t))).toEqual([undefined, undefined])
     expect(worker.summary().progress.done).toBe(0)
+  })
+
+  it('distinguishes a deadline from cancellation even when the stream returns an aborted finish', async () => {
+    const deadline = new AbortController()
+    const clock = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    try {
+      const gate = Promise.withResolvers<Answer>()
+      const { worker, batches, requests } = setup([gate.promise])
+      worker.observe(owner().agent, [tool('a')])
+      await vi.advanceTimersByTimeAsync(150)
+      expect(clock).toHaveBeenCalledWith(45_000)
+      deadline.abort()
+      expect(requests[0].signal?.aborted).toBe(true)
+      gate.resolve({ text: '', finish: 'aborted' })
+      await vi.advanceTimersByTimeAsync(100)
+      expect(batches[0]).toMatchObject({ error: 'timeout', succeeded: 0 })
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   it.each([
@@ -202,7 +235,7 @@ describe('background classification', () => {
 
   it.each(['remove', 'dispose', 'switch'])('ignores delayed replies after %s', async action => {
     const gate = Promise.withResolvers<string>()
-    const { worker, requests } = setup([gate.promise])
+    const { worker, requests, batches } = setup([gate.promise])
     const { agent, target } = owner()
     const item = tool('sample')
     worker.observe(agent, [item])
@@ -215,6 +248,7 @@ describe('background classification', () => {
     await vi.advanceTimersByTimeAsync(500)
     expect(worker.lookup(item)).toBeUndefined()
     expect(requests).toHaveLength(1)
+    expect(batches[0].error).toBe('cancelled')
   })
 
   it('caps active classifications without endlessly cycling through evicted routes', async () => {

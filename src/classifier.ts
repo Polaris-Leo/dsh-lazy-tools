@@ -273,7 +273,8 @@ export class ClassificationAgent {
       }).slice(0, BATCH)
       if (!batch.length) continue
       const controller = this.pending = new AbortController()
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)])
+      const deadline = AbortSignal.timeout(45_000)
+      const signal = AbortSignal.any([controller.signal, deadline])
       const task: Batch = {
         started: Date.now(), model: scope.provider + '/' + scope.model,
         reason: this.requested.get(batch[0].key) ?? 'auto', size: batch.length, succeeded: 0,
@@ -285,9 +286,11 @@ export class ClassificationAgent {
       try {
         result = await this.classify(scope, batch, signal)
       } catch {
-        result = { routes: new Map(), error: signal.aborted ? 'timeout' : 'provider' }
+        result = { routes: new Map(), error: 'provider' }
       }
-      task.error = result.error
+      // Adapters can finish with 'aborted', throw, or just close the stream.
+      // The worker owns the deadline and knows which signal fired.
+      task.error = deadline.aborted ? 'timeout' : result.error
       try {
         if (controller.signal.aborted || this.disposed) return
         const selected = agent.model.current()

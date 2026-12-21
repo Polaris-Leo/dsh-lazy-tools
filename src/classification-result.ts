@@ -15,10 +15,28 @@ function object(value: unknown): value is Record<string, unknown> {
 function payload(text: string): unknown {
   const answer = text.trim().replace(/^<think>[\s\S]*?<\/think>/i, '')
   if (/<\/?think>/i.test(answer)) return
-  const start = answer.search(/[[{]/)
-  const end = Math.max(answer.lastIndexOf('}'), answer.lastIndexOf(']'))
-  if (start < 0 || end <= start) return
-  const json = answer.slice(start, end + 1)
+  let json: string | undefined
+  let depth = 0, start = 0, quoted = false
+  for (let i = 0; i < answer.length; i++) {
+    const ch = answer[i]
+    if (quoted) {
+      if (ch === '\\') i++
+      else if (ch === '"') quoted = false
+    } else if (ch === '"' && depth) {
+      quoted = true
+    } else if (ch === '{' || ch === '[') {
+      if (depth++ === 0) start = i
+    } else if (depth && (ch === '}' || ch === ']')) {
+      depth--
+      if (depth) continue
+      const part = answer.slice(start, i + 1)
+      // Skip bracketed headings and citations, never a second mapping.
+      if (/^(?:\[[^{}[\]"]+\]|\{[^{}[\]"]+\})$/.test(part)) continue
+      if (json) return
+      json = part
+    }
+  }
+  if (!json || depth) return
   // JSON.parse keeps only the last duplicate. Count keys in the source
   // (skipping quoted values) and compare with the surviving object keys.
   let keys = 0
@@ -60,7 +78,7 @@ export function parseClassification(text: string, size: number): ClassificationR
     if (!/^(0|[1-9]\d*)$/.test(String(id)) || Number(id) >= size || entries.has(Number(id))) return invalid
     let route: unknown = value
     if (object(value)) {
-      if ('id' in value && value.id !== id) return invalid
+      if ('id' in value && value.id !== Number(id) && value.id !== String(id)) return invalid
       if ('route' in value && ('group' in value || 'topic' in value)) return invalid
       route = typeof value.group === 'string' && typeof value.topic === 'string'
         ? value.group + '/' + value.topic : value.route
