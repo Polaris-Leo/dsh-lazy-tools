@@ -1,7 +1,7 @@
 {
   "name": "@nakiripolaris/dsh-lazy-tools",
   "description": "CodeBuddy-style deferred tool loading for DeepSeek Harness: keep tool schemas out of the model context until the model loads them on demand via tool_search / defer_execute_tool.",
-  "version": "0.3.5",
+  "version": "0.4.0",
   "type": "module",
   "packageManager": "pnpm@11.7.0",
   "engines": {

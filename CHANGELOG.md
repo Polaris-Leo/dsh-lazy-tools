@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.4.0] - 2026-12-21
+
 - Prefer current tool names over explicit deprecated aliases with equivalent
   inputs. Keep exact legacy lookups and sample both ends of long requests.
 - Fold superseded catalog snapshots and paired updates for expired tools
@@ -271,6 +273,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `defer_execute_tool`, the `tools/pre-execute` guard, and the
   `Defer(...)` / `NoDefer(...)` / `deferToolLoading` configuration surface.
 
+[0.4.0]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.4.0
+[0.3.5]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.5
 [0.3.4]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.4
 [0.3.3]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.3
 [0.3.2]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.3.2
