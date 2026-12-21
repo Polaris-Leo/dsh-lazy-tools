@@ -8,7 +8,7 @@ import { LlmAdapter, createUserMessage, type GenerateOptions, type StreamChunk, 
 import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
 import { SessionId, type JsonValue } from '@deepseek-ai/dsh-session'
 import { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import { NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { AgentToolRegistry, NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { defineContentToolFixture, executeTool } from './fixture-tools.ts'
 import * as LazyTools from '../src/index.ts'
 import { DEFER_EXECUTE_TOOL_NAME, TOOL_SEARCH_NAME, type Config } from '../src/index.ts'
@@ -680,6 +680,44 @@ describe('deferred tool loading', () => {
       )
     } finally {
       layers.effect = original
+    }
+  })
+})
+
+describe('DSH conditional tool visibility', () => {
+  it('tracks Office tools added or withdrawn without a tools/change event for just one agent', async () => {
+    const { ctx } = await harness()
+    const office = new AgentToolRegistry()
+    office.register(fixture('document_render', 'Render a document'))
+    ctx.tools.include(office)
+    const agent = await createAgent(ctx, 'office')
+    const other = await createAgent(ctx, 'other')
+    const status = async (target: Agent, expected: string) => {
+      const result = await execute(ctx, target, TOOL_SEARCH_NAME, { tool_names: ['document_render'] })
+      expect(result.isError ? undefined : result.value).toMatchObject({
+        matches: [{ name: 'document_render', status: expected }],
+      })
+    }
+    await status(agent, 'not_found')
+    office.set(agent, ['document_render'])
+    expect(await offered(ctx, agent)).toContain('document_render')
+    await status(agent, 'already_loaded')
+    await status(other, 'not_found')
+    office.set(agent, [])
+    const activation = await execute(ctx, agent, DEFER_EXECUTE_TOOL_NAME, { toolName: 'document_render' })
+    expect(activation.isError ? undefined : activation.value).toMatchObject({ status: 'not_found' })
+    await status(agent, 'not_found')
+  })
+
+  it('keeps the current standard preset tools active and honors an explicit defer', async () => {
+    for (const custom of [false, true]) {
+      const { ctx } = await harness(custom ? { defer: ['workflow'] } : {})
+      ctx.tools.register(fixture('cordis_inspect', 'Inspect services'))
+      ctx.tools.register(fixture('workflow', 'Use a workflow'))
+      const agent = await createAgent(ctx, 'standard')
+      const tools = await offered(ctx, agent)
+      expect(tools).toContain('cordis_inspect')
+      expect(tools.includes('workflow')).toBe(!custom)
     }
   })
 })

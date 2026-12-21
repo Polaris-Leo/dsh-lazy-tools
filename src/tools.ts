@@ -32,6 +32,8 @@ export interface ToolMatch {
 
 /** State operations `tool_search` / `defer_execute_tool` need from the plugin. */
 export interface ToolsAccess {
+  /** Synchronize dynamic scope changes before reading or activating tools. */
+  refresh(): void
   /** The calling agent's catalog: every schema its assemblies offered, deferred included. */
   readonly catalog: readonly ToolSchema[]
   /** Tools currently withheld for the calling agent. */
@@ -157,6 +159,7 @@ export function buildTools(access: ToolsAccess): {
       content: result.content,
     }),
     execute: (args) => {
+      access.refresh()
       const tool_names = args.tool_names ?? []
       const queries = args.queries ?? []
       const top_k = args.top_k ?? 5
@@ -219,6 +222,7 @@ export function buildTools(access: ToolsAccess): {
       content: result.content,
     }),
     execute: (args) => {
+      access.refresh()
       const name = args.toolName
       const status = access.activate([name]).get(name) ?? 'not_found'
       return Promise.resolve({ toolName: name, status })

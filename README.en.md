@@ -99,7 +99,7 @@ Install from [npm](https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools).
 Use the profile name that matches your installation.
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.3.4
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.3.5
 ```
 
 Build and link the plugin from your local checkout:
@@ -117,6 +117,8 @@ retain the host's tool list. DSH's MCP loaders and the tools they have
 already loaded into the current agent remain callable.
 
 ## Configuration
+
+The default active set includes rc.4 tools such as `workflow` and `cordis_inspect`. Discovery refreshes the current agent scope before every search or activation, including Office tools exposed after skill loading.
 
 **No configuration is required**: with no `config` at all the plugin runs its
 built-in preset, which is what you get right after installing it.
@@ -136,10 +138,9 @@ built-in preset, which is what you get right after installing it.
 > project on the global rules. The switch applies to open sessions, and saved
 > project rankings take effect again when auto-tuning is re-enabled.
 
-**Naming either `defer` or `noDefer` replaces the preset entirely**, so
-everything follows what you wrote: `defer: []` still means "defer nothing", and
-`defer: ['glob']` defers exactly `glob` — it is not re-protected just because
-`glob` ships in the default core.
+An explicit `noDefer` replaces the default active set. Setting only `defer`
+keeps the defaults except for explicitly named tools. For example, `defer: []`
+defers nothing, and `defer: ['glob']` defers only `glob`.
 
 Configure only to change that default. Configuration lives in the plugin's
 `config` field in the profile's `cordis.patch.yml` (the user patch layer), using
