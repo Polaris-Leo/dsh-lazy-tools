@@ -74,6 +74,7 @@ import { beforeToolCapture, installMask, readCatalog, type DeferMask } from './d
 import { autoTune, describeOutcome, resolveAutoTuneOptions } from './autotune.ts'
 import { applyProjectOverride, readProjectOverride, readStoreSync } from './project-config.ts'
 import { DEFAULT_MIN_SAMPLES, DEFAULT_TOP_N, DEFAULT_WINDOW_DAYS } from './history.ts'
+import { trimToolHistory } from './tool-history.ts'
 import { installSkillCatalog } from './skill-catalog.ts'
 // Ambient declarations for the optional settings service and the Loader's
 // volatile-update event; imported for their types only, never for values.
@@ -106,6 +107,10 @@ export interface Config {
   autoTuneMinSamples?: number
   /** Maximum entries in the initial skill catalog. Zero leaves the host catalog intact. */
   skillCatalogLimit?: number
+  /** Re-defer after this many idle turns. Zero keeps activations until policy changes. */
+  idleTurns?: number
+  /** Shorten stale discovery output and repeated text in the model view. */
+  trimToolHistory?: boolean
   /** Reviewed, offline group/topic assignments for the current deployment. */
   toolRoutes?: ToolRoute[]
 }
@@ -148,15 +153,19 @@ export const Config = z.object({
   autoTuneTopN: z.number().default(DEFAULT_TOP_N).volatile(),
   autoTuneMinSamples: z.number().default(DEFAULT_MIN_SAMPLES).volatile(),
   toolRoutes: z.array(routeSchema).default([]),
+  idleTurns: z.number().step(1).min(0).default(1),
+  trimToolHistory: z.boolean().default(true),
   skillCatalogLimit: z.number().step(1).min(0).default(0),
 })
 
+type MountOptions = 'idleTurns' | 'trimToolHistory' | 'skillCatalogLimit' | 'toolRoutes'
+
 /**
- * The catalog limit is read at mount. The settings fields are live references.
+ * Mount options are plain values. The settings fields are live references.
  */
 export type LiveConfig = {
-  [K in Exclude<keyof Config, 'skillCatalogLimit' | 'toolRoutes'>]: { get(): Exclude<Config[K], undefined> }
-} & Pick<Config, 'skillCatalogLimit' | 'toolRoutes'>
+  [K in Exclude<keyof Config, MountOptions>]: { get(): Exclude<Config[K], undefined> }
+} & Pick<Config, MountOptions>
 
 /** Render one thrown value for a log line. */
 function errorMessage(error: unknown): string {
@@ -194,8 +203,12 @@ interface AgentState {
   catalog: ToolSchema[]
   /** Catalog names still withheld from the model (patterns minus activations). */
   deferredNames: Set<string>
-  /** Names this agent activated under the current defer rules. */
-  readonly activated: Set<string>
+  /** Last activation or attempted use, by turn, scoped to this policy. */
+  activated: Map<string, number>
+  /** Tools that expired before this turn, restricted to the reachable pool. */
+  expired: Set<string>
+  turn: number
+  trimPending: boolean
   completedTurn?: number
   activationPolicy?: string
   removePreExecute: (() => void) | undefined
@@ -213,6 +226,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
   const states = new Map<Agent, AgentState>()
   const home = ctx.get('profileContext')?.home
   const skillCatalogLimit = config.skillCatalogLimit ?? 0
+  const idleTurns = config.idleTurns ?? 1
   const assigned = assignedRoutes(config.toolRoutes)
   let classifier: ClassificationAgent | undefined
   const routeOf = (tool: ToolSchema) => assigned.get(tool.name) ?? classifier?.lookup(tool) ?? localRoute(tool)
@@ -401,6 +415,8 @@ export function apply(ctx: Context, config: LiveConfig): void {
       const rules = project ?? globalConfig()
       const activationPolicy = JSON.stringify([project !== undefined, rules.defer, rules.noDefer])
       const keepActivations = activationPolicy === state.activationPolicy
+      const active = new Map<string, number>()
+      const expired = new Set<string>()
       const deferred = new Set<string>()
       // Chat and other allowlisted roots can exclude discovery on purpose.
       if (catalog.some(({ name }) => name === TOOL_SEARCH_NAME)) {
@@ -408,14 +424,19 @@ export function apply(ctx: Context, config: LiveConfig): void {
         for (const { name, guidance } of definitions) {
           // MCP loader names may be hashed. Their guidance section identifies them.
           const isMcpLoader = /^mcp:.+:tools$/.test(guidance?.section ?? '')
-          if (deferNames.has(name) && inherited.has(name) && !isMcpLoader
-            && (!keepActivations || !state.activated.has(name))) {
-            deferred.add(name)
-          }
+          if (!deferNames.has(name) || !inherited.has(name) || isMcpLoader) continue
+          const last = keepActivations ? state.activated.get(name) : undefined
+          if (last !== undefined && (!idleTurns || state.turn - last <= idleTurns)) active.set(name, last)
+          else deferred.add(name)
+          // Keep the turn's initial cue stable after a reload. Changing it on
+          // every step would append another runtime reminder to the history.
+          if (keepActivations && (deferred.has(name) && last !== undefined
+            || state.expired.has(name) && (last === undefined || last === state.turn))) expired.add(name)
         }
       }
       replaceMask(state, deferred)
-      if (!keepActivations) state.activated.clear()
+      state.activated = active
+      state.expired = expired
       state.activationPolicy = activationPolicy
       state.catalog = catalog
       if (classifier) {
@@ -457,12 +478,13 @@ export function apply(ctx: Context, config: LiveConfig): void {
             statuses.set(name, 'loaded')
             continue
           }
+          if (state.activated.has(name)) activated.push(name)
           statuses.set(name, 'already_loaded')
         }
         // Dropping names from the deferred set is a mask edit, not a re-rank:
         // the catalog and the patterns are unchanged.
         replaceMask(state, deferred)
-        for (const name of activated) state.activated.add(name)
+        for (const name of activated) state.activated.set(name, state.turn)
         return statuses
       },
     }
@@ -475,7 +497,10 @@ export function apply(ctx: Context, config: LiveConfig): void {
       agent,
       catalog: [],
       deferredNames: new Set(),
-      activated: new Set(),
+      activated: new Map(),
+      expired: new Set(),
+      turn: 0,
+      trimPending: false,
       removePreExecute: undefined,
       removeSurface: [],
       mask: undefined,
@@ -487,7 +512,12 @@ export function apply(ctx: Context, config: LiveConfig): void {
       state.removeSurface.push(agent.ctx.tools.register(tools.toolSearch))
       state.removeSurface.push(agent.ctx.tools.register(tools.deferExecuteTool))
       state.removeSurface.push(agent.ctx.on('session/event', (session, event) => {
-        if (!classifier || session !== agent.session || event.type !== 'turn/end') return
+        if (session !== agent.session) return
+        if (event.type === 'turn/start') {
+          state.turn = event.data.turn
+          state.trimPending = config.trimToolHistory !== false
+        }
+        if (!classifier || event.type !== 'turn/end') return
         if (event.data.reason.kind !== 'completed') return
         const turn = state.completedTurn = event.data.turn
         // Re-read after the host finishes committing the turn. A tool may have
@@ -511,7 +541,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
         text: ({ scope }) => {
           if (scope !== agent || !state.catalog.some(tool => tool.name === TOOL_SEARCH_NAME)) return ''
           const pool = state.catalog.filter(tool => state.deferredNames.has(tool.name) || state.activated.has(tool.name))
-          return catalogText(pool, task, routeOf)
+          return catalogText(pool, task, routeOf, state.expired)
         },
       }))
       if (Number.isSafeInteger(skillCatalogLimit) && skillCatalogLimit > 0) {
@@ -527,6 +557,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
       state.removePreExecute = agent.ctx.on('tools/pre-execute', (exec, next) => {
         const toolName = exec.name
         if (isGuardTool(toolName)) return next()
+        if (exec.agent === agent && state.activated.has(toolName)) state.activated.set(toolName, state.turn)
         if (state.deferredNames.has(toolName)) {
           return Promise.resolve({
             kind: 'deny',
@@ -564,6 +595,15 @@ export function apply(ctx: Context, config: LiveConfig): void {
     if (!state) return
     if (muting > 0) throw new Error('lazy-tools: cannot capture tools while a registry update is in progress')
     refresh(state)
+    // Never append replacements reentrantly from a session/event listener.
+    if (state.trimPending) {
+      state.trimPending = false
+      if (state.activated.size || state.deferredNames.size) {
+        try { trimToolHistory(ctx, agent.session, state.turn) } catch {
+          ctx.logger.warn('lazy-tools: skipping history cleanup for this turn')
+        }
+      }
+    }
   }), 'lazy-tools: refresh before tool capture')
   ctx.on('agent/created', ({ agent }) => {
     install(agent)

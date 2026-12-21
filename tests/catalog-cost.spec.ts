@@ -19,6 +19,15 @@ describe('bounded discovery across large tool families', () => {
     expect(index).not.toContain('zzzz')
   })
 
+  it('labels expired candidates within the same budget without listing unrelated past tools', () => {
+    const tools = routeGroups.map(group => fixture(group + '_lookup', 'Detailed provider instructions.'))
+    const expired = new Set(['files_lookup', 'hidden_lookup'])
+    const index = catalogText(tools, 'files lookup', tool => tool.name.split('_')[0] + '/lookup', expired)
+    expect(index).toContain('files_lookup (expired, reload first)')
+    expect(index).not.toContain('hidden_lookup')
+    expect(index.length).toBeLessThanOrEqual(300)
+  })
+
   it('uses a classified topic to find an opaque tool without overriding exact names', () => {
     const tools = [fixture('alpha', 'Process input.'), fixture('beta', 'Process input.')]
     const route = (tool: ToolSchema) => tool.name === 'beta' ? 'office/convert' : 'files/edit'

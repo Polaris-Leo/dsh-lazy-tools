@@ -4,7 +4,7 @@ import type { Fiber } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { LlmAdapter, createUserMessage, type GenerateOptions, type StreamChunk, type UserMessage } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, ToolCallId, createToolResultMessage, createUserMessage, type GenerateOptions, type StreamChunk, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope'
 import { SessionId, type JsonValue } from '@deepseek-ai/dsh-session'
 import { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
@@ -199,6 +199,134 @@ async function mountPresetScope(ctx: Context, agent: Agent, tools: string[]) {
     },
   })
 }
+
+describe('tool result history', () => {
+  it.each([true, false])('keeps the raw events and only replaces stale lookups and older exact duplicates (enabled: %s)', async enabled => {
+    const { ctx } = await harness({ defer: ['read'], trimToolHistory: enabled })
+    ctx.provide('tokenMeter', { estimateMessage: (m: unknown) => JSON.stringify(m).length })
+    ctx.tools.register(fixture('read', 'Read a document'))
+    const agent = await createAgent(ctx, 'result-history')
+    const { session } = agent
+    const text = 'original evidence '.repeat(50)
+    const seed = (turn: number, name: string, body: string, isError = false, mixed = false) => {
+      const callId = ToolCallId(String(session.seq))
+      const call = session.append('tool/call', { callId, name, turn, step: 1, arguments: '{}' })
+      const message = createToolResultMessage({
+        callId, isError, content: mixed ? [{ type: 'text', text: body }, { type: 'text', text: 'annotation' }] : [{ type: 'text', text: body }],
+      })
+      return session.append('tool/result', { message, turn, step: 1, meta: 'original card' },
+        { sourceEventSeqs: [call.seq], surfaceOp: 'append' })
+    }
+    const first = seed(1, 'read', text)
+    const lookup = seed(1, TOOL_SEARCH_NAME, 'catalog entry '.repeat(15))
+    const keep = [
+      seed(1, 'read', text + 'changed'),
+      seed(1, 'read', text, true),
+      seed(1, 'read', text, false, true),
+      seed(1, 'another', text),
+      seed(1, TOOL_SEARCH_NAME, 'not_found ' + text),
+      seed(2, 'read', text + 'unique'),
+      seed(3, 'read', text),
+      seed(3, TOOL_SEARCH_NAME, 'new lookup '.repeat(15)),
+    ]
+    session.append('turn/start', { turn: 4 })
+    ToolStep.capture(ctx.tools, agent)
+    const end = session.seq
+    ToolStep.capture(ctx.tools, agent)
+    expect(session.seq).toBe(end)
+    expect(session.surface.nodes).toHaveLength(keep.length + 2)
+    for (const event of keep) expect(session.surface.nodes).toContain(event.seq)
+    for (const event of [first, lookup]) {
+      expect(session.eventAt(event.seq)).toEqual(event)
+      expect(session.surface.nodes.includes(event.seq)).toBe(!enabled)
+    }
+    if (enabled) {
+      expect(session.eventAt(session.surface.nodes[0])).toMatchObject({
+        type: 'tool/result', sourceEventSeqs: [first.seq],
+        data: { meta: 'original card', message: { toolCallId: first.data.message.toolCallId, content: [{ text: expect.stringContaining('repeated later') }] } },
+      })
+      expect(session.deriveMessages()[1].content).toMatchObject([{ text: expect.stringContaining('reload') }])
+    }
+  })
+})
+
+describe('activation lifetime', () => {
+  it('unloads idle tools, renews real uses and rediscovers via groups and keywords', async () => {
+    const { ctx } = await harness({
+      defer: ['Defer(*)'], noDefer: ['core'],
+      toolRoutes: [{ route: 'files/search', names: ['lookup'] }],
+    })
+    ctx.tools.register(fixture('lookup', 'Search local worksheets'))
+    ctx.tools.register(fixture('core', 'Always available'))
+    const agent = await createAgent(ctx, 'expiry')
+    const requests: GenerateOptions[] = []
+    ctx.llm.registerAdapter(['mock'], new class extends LlmAdapter {
+      async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+        requests.push(options)
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+    }())
+    const send = async () => {
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+      const names = requests.at(-1)?.tools?.map(tool => tool.name)
+      expect(names).toEqual(expect.arrayContaining(['core', TOOL_SEARCH_NAME, DEFER_EXECUTE_TOOL_NAME]))
+      return names
+    }
+    expect(await send()).not.toContain('lookup')
+    await execute(ctx, agent, DEFER_EXECUTE_TOOL_NAME, { toolName: 'lookup' })
+    expect(await send()).toContain('lookup')
+    expect((await execute(ctx, agent, 'lookup', {})).isError).toBe(false)
+    expect(await send()).toContain('lookup')
+    expect(await send()).not.toContain('lookup')
+    expect(JSON.stringify(requests.at(-1)?.messages)).toContain('Reload first: lookup')
+    expect((await execute(ctx, agent, 'lookup', {})).isError).toBe(true)
+    const browse = await execute(ctx, agent, TOOL_SEARCH_NAME, { group: 'files/search' })
+    expect(browse.isError ? undefined : browse.value).toMatchObject({ matches: [{ name: 'lookup', status: 'deferred' }] })
+    expect(await offered(ctx, agent)).not.toContain('lookup')
+    const reload = await execute(ctx, agent, TOOL_SEARCH_NAME, { queries: ['worksheets'] })
+    expect(reload.isError ? undefined : reload.value).toMatchObject({ matches: [{ name: 'lookup', status: 'loaded' }] })
+    expect(await send()).toContain('lookup')
+    expect((await execute(ctx, agent, 'lookup', {})).content).toEqual([{ type: 'text', text: 'ran:lookup' }])
+  })
+
+  it('forgets expired hints and blocks discovery while an independent rule denies the tool', async () => {
+    const { ctx } = await harness({ defer: ['lookup'] })
+    ctx.tools.register(fixture('lookup', 'Private records'))
+    const agent = await createAgent(ctx, 'revoke-expired')
+    const activate = () => execute(ctx, agent, DEFER_EXECUTE_TOOL_NAME, { toolName: 'lookup' })
+    expect(await activate()).toMatchObject({ value: { status: 'loaded' } })
+    agent.session.append('turn/start', { turn: 2 })
+    ToolStep.capture(ctx.tools, agent)
+    const catalog = async () => (await ctx.systemPrompt.assemble({ scope: agent }))
+      .contexts.find(section => section.name === 'lazy-tools:catalog')?.text ?? ''
+    expect(await catalog()).toContain('Reload first: lookup')
+    const restore = agent.ctx.tools.restrict({ deny: ['lookup'] })
+    ToolStep.capture(ctx.tools, agent)
+    expect(await catalog()).not.toContain('lookup')
+    expect(await execute(ctx, agent, TOOL_SEARCH_NAME, { queries: ['private'] })).toMatchObject({ value: { matches: [] } })
+    expect(await activate()).toMatchObject({ value: { status: 'not_found' } })
+    expect((await execute(ctx, agent, 'lookup', {})).isError).toBe(true)
+    restore()
+    ToolStep.capture(ctx.tools, agent)
+    expect(await catalog()).not.toContain('Reload first')
+    expect(await offered(ctx, agent)).not.toContain('lookup')
+    expect(await activate()).toMatchObject({ value: { status: 'loaded' } })
+  })
+
+  it('can retain activations indefinitely but never transfers one across an unregister', async () => {
+    const { ctx } = await harness({ defer: ['lookup'], idleTurns: 0 })
+    const remove = ctx.tools.register(fixture('lookup', 'First provider'))
+    const agent = await createAgent(ctx, 'keep-activated')
+    await execute(ctx, agent, TOOL_SEARCH_NAME, { tool_names: ['lookup'] })
+    agent.session.append('turn/start', { turn: 99 })
+    ToolStep.capture(ctx.tools, agent)
+    expect(await offered(ctx, agent)).toContain('lookup')
+    remove()
+    ctx.tools.register(fixture('lookup', 'Different provider'))
+    expect(await offered(ctx, agent)).not.toContain('lookup')
+  })
+})
 
 describe('deferred tool loading', () => {
   it('withholds ambiguous suggestions while preserving both routes through search', async () => {

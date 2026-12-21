@@ -41,7 +41,7 @@ export interface ToolsAccess {
   /** Tools currently withheld for the calling agent. */
   readonly deferredNames: ReadonlySet<string>
   /** Include already activated entries in the same groups shown in the index. */
-  readonly activated: ReadonlySet<string>
+  readonly activated: Pick<ReadonlySet<string>, 'has'>
   /** Activate tools for the calling agent; returns the resulting status per name. */
   activate(names: readonly string[]): Map<string, LoadStatus>
 }

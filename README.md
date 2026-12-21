@@ -7,7 +7,7 @@
 一个 `tool_search` + `defer_execute_tool` 覆盖层，让工具 schema 在真正需要之前
 不会进入模型上下文。
 
-*减少 token 消耗 · 缩小上下文窗口 · 保持工具可发现*
+*让工具随用随载，为对话、代码和证据留出更多上下文*
 
 [![CI](https://github.com/Polaris-Leo/dsh-lazy-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/Polaris-Leo/dsh-lazy-tools/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -159,6 +159,8 @@ dsh plugin --profile web add "link:$(pwd)"
 | `autoTuneTopN` | `number` | `20` | 自动调优保留多少个最常用工具常驻。 |
 | `autoTuneMinSamples` | `number` | `200` | 窗口内调用总数达到该值才允许改写配置。 |
 | `toolRoutes` | 路由数组 | `[]` | 手动分组，重启后生效。分组和主题参与关键词排序。 |
+| `idleTurns` | 非负整数 | `1` | 激活后连续多少轮未使用就重新延迟。设为 `0` 关闭自动卸载。 |
+| `trimToolHistory` | 布尔值 | `true` | 精简模型看到的旧发现结果和重复长文本。 |
 | `skillCatalogLimit` | 非负整数 | `0` | 技能目录预览最多显示多少项。`0` 使用 DSH 原生目录。 |
 
 修饰符大小写不敏感（`defer(bash)` ≡ `Defer(bash)`）。优先级（从高到低）：
@@ -166,6 +168,14 @@ dsh plugin --profile web add "link:$(pwd)"
 
 > **想彻底关掉延迟加载？** 写 `defer: []` 就行，不需要额外的开关——空列表本身
 > 就表示"不延迟任何工具"，再挂一个布尔开关只会和它互相矛盾。
+
+### 长对话里的工具与历史
+
+这两个选项在 profile 启动时读取。默认情况下，第 1 轮激活或调用的工具在第 2 轮仍可用。如果第 2 轮没有再激活或尝试调用它，第 3 轮开始时就从原生声明和 PTC 绑定移除。一次任务里的多个模型步骤只算一轮。常驻工具、宿主权限与其他 Agent 不受影响。
+
+工具仍在允许访问的目录中。相关候选会标注需要重新加载。模型可用 `tool_search({queries:["搜索文件"]})` 查找，或用 `defer_execute_tool({toolName:"glob"})` 重新激活，在下一步按最新定义调用。若宿主已撤权或移除工具，插件不会恢复访问权。
+
+启用延迟加载且宿主提供计量服务时，插件保留当前轮和上一轮，精简更早的冗长查询回执。对其他工具，只折叠同名工具完全相同且至少 512 个 UTF-16 码元的成功单段文本，保留最新完整副本。唯一的业务结果、失败、图片和多段结果原样保留。替换仅作用于模型可见历史，原事件仍在会话日志中。关闭精简会停止后续替换，已经写入的替换仍然有效。
 
 ### 如何比较工具占用
 

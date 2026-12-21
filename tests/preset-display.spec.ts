@@ -75,7 +75,7 @@ function controllerFor(value: Record<string, unknown>): {
 }
 
 describe('config schema', () => {
-  it('declares the settings fields and the profile-only skill catalog limit', () => {
+  it('declares the settings fields and profile-only options', () => {
     // `deferToolLoading` was removed as redundant: `defer: []` already expresses
     // "defer nothing", so a second switch could only ever contradict the list.
     expect([...FIELD_NAMES].sort()).toEqual([
@@ -85,9 +85,11 @@ describe('config schema', () => {
       'autoTuneTopN',
       'autoTuneWindowDays',
       'defer',
+      'idleTurns',
       'noDefer',
       'skillCatalogLimit',
       'toolRoutes',
+      'trimToolHistory',
     ])
   })
 

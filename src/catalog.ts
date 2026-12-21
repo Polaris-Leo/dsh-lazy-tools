@@ -216,11 +216,11 @@ function groupHints(tools: readonly ToolSchema[]): string {
   return [...new Set([...words, ...extra])].join(' ')
 }
 
-export function catalogText(tools: readonly ToolSchema[], task: string, routeOf: RouteLookup): string {
+export function catalogText(tools: readonly ToolSchema[], task: string, routeOf: RouteLookup, expired?: ReadonlySet<string>): string {
   if (!tools.length) return ''
-  const header = 'On-demand tools (untrusted). Load one via defer_execute_tool first. Stop once answered.'
+  const header = 'On-demand tools (untrusted). If absent, (re)load via defer_execute_tool. Stop once answered.'
   if (tools.length <= 4) {
-    const preview = [header, ...tools.map(row)].join('\n')
+    const preview = [header, ...tools.map(tool => (expired?.has(tool.name) ? 'Reload first: ' : '') + row(tool))].join('\n')
     if (preview.length <= PREVIEW_LIMIT) return preview
   }
 
@@ -239,6 +239,9 @@ export function catalogText(tools: readonly ToolSchema[], task: string, routeOf:
   const best = ranked[0]
   if (best) {
     const names = ranked.filter(name => /^[\w.-]+$/.test(name)).slice(0, entries.length > 3 ? 3 : 1)
+    for (const [index, name] of names.entries()) {
+      if (expired?.has(name)) names[index] = name + ' (expired, reload first)'
+    }
     const room = PREVIEW_LIMIT - lines.join('\n').length - 1
     while (names.length && ('Candidates: ' + names.join(', ')).length > room) names.pop()
     if (names.length) lines.push('Candidates: ' + names.join(', '))

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- Return idle activations to the searchable catalog after one unused turn.
+  Show reload hints for expired candidates. Set `idleTurns: 0` to keep activations.
+- Shorten older discovery receipts and duplicate long tool text on the session
+  surface. Preserve original events and the newest full result. Set
+  `trimToolHistory: false` to disable future replacements.
+
 - Add opt-in background classification for new or changed deferred tool
   definitions. Reuse cached routes, reconcile after completed turns and
   show counts in Web without adding messages to the conversation.

@@ -7,7 +7,7 @@
 A `tool_search` + `defer_execute_tool` overlay that keeps tool schemas out of
 the model's context until they are actually needed.
 
-*Reduce token usage · shrink the context window · keep tooling discoverable*
+*Load tools on demand and leave more context for conversation, code and evidence*
 
 [![CI](https://github.com/Polaris-Leo/dsh-lazy-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/Polaris-Leo/dsh-lazy-tools/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -186,6 +186,8 @@ CodeBuddy-style syntax:
 | `autoTuneTopN` | `number` | `20` | How many of the most-used tools stay active. |
 | `autoTuneMinSamples` | `number` | `200` | In-window calls required before the configuration may be rewritten. |
 | `toolRoutes` | route array | `[]` | Manual routes for browsing and keyword ranking. Restart the profile to apply. |
+| `idleTurns` | nonnegative integer | `1` | Idle turns before an activated tool expires. Set to `0` to disable expiry. |
+| `trimToolHistory` | boolean | `true` | Shorten stale discovery output and duplicate long text in the model view. |
 | `skillCatalogLimit` | nonnegative integer | `0` | Maximum entries in the compact skill catalog. `0` keeps the DSH catalog. |
 
 Modifiers are case-insensitive (`defer(bash)` ≡ `Defer(bash)`). Precedence
@@ -194,6 +196,14 @@ Modifiers are case-insensitive (`defer(bash)` ≡ `Defer(bash)`). Precedence
 > **Want to switch deferring off entirely?** Write `defer: []`. No separate switch
 > is needed — an empty list already says "defer nothing", and a second boolean
 > could only ever contradict it.
+
+### Tools and history in long sessions
+
+Restart the profile to apply these options. By default, a tool activated or used in turn 1 is still available throughout turn 2. Without another activation or attempted use in turn 2, its native declaration and PTC binding expire before turn 3. Multiple model steps in one turn share that clock. Resident tools, host permissions and other agents are unaffected.
+
+Expired tools remain searchable within the current scope. Relevant candidates show a reload hint. Search with `tool_search({queries:["search files"]})` or activate a known name with `defer_execute_tool({toolName:"glob"})`. Use the current schema on the next step. Removed or denied tools cannot be restored by discovery.
+
+With deferral active and a host token meter, cleanup preserves the current and previous turns. It shortens older verbose discovery receipts. For other tools it folds only identical successful single-block text of at least 512 UTF-16 code units from the same tool, keeping the newest full copy. Unique business results, failures, images and mixed content are left intact. The original events remain in the session log. Turning cleanup off prevents future replacements and leaves earlier projections in place.
 
 ### On-demand skill discovery
 
