@@ -84,7 +84,7 @@ rc.1 至 rc.4 上验证原生和 PTC 模式下的工具隐藏与激活。测试�
 profile 时，将命令中的 `web` 替换为对应名称。
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.3.4
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.3.5
 ```
 
 从本地仓库构建并链接安装：
@@ -117,7 +117,9 @@ dsh plugin --profile web add "link:$(pwd)"
 > ——详见"配置分层"与"按项目自动调优"。想让所有项目都固定用这套默认，设
 > `autoTune: false`。该开关即时切换当前会话的规则，重新启用时会恢复已保存的项目调优结果。
 
-**一旦显式写了 `defer` 或 `noDefer` 中的任意一个键，预设就被完全替换**，一切按你写的来：
+默认常驻集还包括 rc.4 官方工具，例如 `workflow` 和 `cordis_inspect`。Office 等动态工具仍由宿主按会话开放。每次搜索和激活会重新读取当前 Agent 的可见范围。
+
+显式配置 `noDefer` 会替换默认常驻集。仅配置 `defer` 时保留默认常驻集，明确点名的工具除外。
 `defer: []` 仍然是"不延迟任何工具"，`defer: ['glob']` 就是只延迟 `glob`
 （不会因为 `glob` 在默认核心里而被重新保护）。
 

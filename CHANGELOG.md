@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.3.5] - 2026-12-21
+
+- Refresh the scoped catalog before tool discovery and activation, including
+  Office tools that DSH makes available without a registry change event.
+- Keep the rc.4 official tool names active by default and respect per-agent
+  restrictions and explicit configuration.
+- Test against rc.4 by default and retain rc.1 through rc.3 in CI.
+
 ## [0.3.4] - 2026-12-19
 
 - Show up to 10 matches in the model-facing `tool_search` result, with an omitted

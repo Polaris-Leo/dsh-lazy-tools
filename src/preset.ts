@@ -24,12 +24,10 @@ export const DEFER_ALL_ENTRY = 'Defer(*)'
 /**
  * Every model-facing tool the DSH host registers itself.
  *
- * Scanned from `app.asar → dsh/node_modules/@deepseek-ai/*` (all
- * `defineTool({ name })` sites) on 2026-11-06 under DSH 0.2.2-rc.1. Official
- * tools are NEVER deferred: hiding one costs the model a `tool_search` round
- * trip and reads to the user as "the official plugin stopped working", which is
- * exactly the failure this list exists to prevent. Re-scan after a host upgrade
- * (scripts/official-tool-names.mjs in this repo prints the same list).
+ * Includes the DSH 0.3.0-rc.4 tool catalog, optional integrations, and earlier
+ * names retained for compatibility. Match only tools already in the Agent's
+ * scope. Check docs/tool-catalog.md as well as scripts/official-tool-names.mjs
+ * on upgrades since the scan misses names defined through constants.
  */
 export const OFFICIAL_TOOL_NAMES = [
   // Filesystem, search & editing
@@ -98,6 +96,38 @@ export const OFFICIAL_TOOL_NAMES = [
   'plugin_market',
   'ralph',
   'create_worktree',
+  'cordis_inspect',
+  'workflow',
+  'exit_plan_mode',
+  'lsp',
+  'enter_worktree',
+  'exit_worktree',
+  'change_host',
+  'list_host',
+  'user_terminal_list',
+  'user_terminal_read',
+  'list_session',
+  'list_workspace',
+  'session_send_message',
+  // Available only after the host admits Office tools.
+  'document_render',
+  'document_convert',
+  'document_recalculate',
+  // Optional messaging and browser integrations.
+  'im_history',
+  'im_members',
+  'im_read',
+  'im_read_file',
+  'im_read_image',
+  'im_reply',
+  'im_send',
+  'im_send_file',
+  'stagehand_act',
+  'stagehand_extract',
+  'stagehand_navigate',
+  'stagehand_observe',
+  'stagehand_screenshot',
+  'stagehand_tabs',
 ] as const
 
 /**

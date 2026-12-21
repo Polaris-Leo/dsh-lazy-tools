@@ -390,6 +390,9 @@ export function apply(ctx: Context, config: LiveConfig): void {
   /** Build the per-agent {@link ToolsAccess} the two tools consume. */
   function buildAccess(state: AgentState): ToolsAccess {
     return {
+      // AgentToolRegistry.set() can change the reachable set silently (e.g. Office).
+      // Re-read the scoped registry once per discovery call, before any activation.
+      refresh: () => refresh(state),
       get catalog() { return state.catalog },
       get deferredNames() { return state.deferredNames },
       activate(names) {
