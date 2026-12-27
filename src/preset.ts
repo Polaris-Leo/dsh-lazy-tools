@@ -24,7 +24,7 @@ export const DEFER_ALL_ENTRY = 'Defer(*)'
 /**
  * Every model-facing tool the DSH host registers itself.
  *
- * Includes the DSH 0.3.0-rc.4 tool catalog, optional integrations, and earlier
+ * Includes the DSH 0.4.0-rc.1 tool catalog, optional integrations, and earlier
  * names retained for compatibility. Match only tools already in the Agent's
  * scope. Check docs/tool-catalog.md as well as scripts/official-tool-names.mjs
  * on upgrades since the scan misses names defined through constants.
@@ -68,6 +68,12 @@ export const OFFICIAL_TOOL_NAMES = [
   'read_mcp_resource',
   // Sessions, jobs & terminal sessions
   'session_search',
+  // Timeline tools are registered conditionally. Match only the official names.
+  'timeline_tree',
+  'timeline_tasks',
+  'timeline_pull',
+  'timeline_read',
+  'timeline_reply',
   'session_trace',
   'session_event_search',
   'session_event_trace',
