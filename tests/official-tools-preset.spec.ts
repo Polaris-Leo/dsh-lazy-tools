@@ -14,6 +14,15 @@ describe('shipped preset keeps the official host surface active', () => {
     expect(missing).toEqual([])
   })
 
+  it('recognizes DSH 0.4 timeline tools without reserving a whole prefix', () => {
+    const names = ['timeline_tree', 'timeline_tasks', 'timeline_pull', 'timeline_read', 'timeline_reply']
+    const { noDefer } = resolveDeferPatterns({})
+    const active = (name: string) => noDefer.some(pattern => compilePattern(pattern)(name))
+    for (const name of names) expect(active(name), name).toBe(true)
+    expect(active('timeline_private_helper')).toBe(false)
+    expect(resolveDeferPatterns({ defer: ['timeline_read'] }).noDefer).not.toContain('timeline_read')
+  })
+
   it('keeps the transports and gates the live profile depends on', () => {
     const { noDefer } = resolveDeferPatterns({})
     const matchers = (noDefer as readonly string[]).map((pattern) => compilePattern(pattern))
