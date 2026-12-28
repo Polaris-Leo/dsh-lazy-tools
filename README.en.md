@@ -114,16 +114,15 @@ or OpenAI's deferred-tool input items.
 
 DSH 0.4 timeline tools stay visible by default. Explicit defer rules still take precedence.
 
-The current source supports **DeepSeek Harness `>=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`**.
-CI tests tool hiding and activation in native and PTC modes against rc.1
-through rc.4. Test fixtures simulate a Chat-style allowlist and the registration
+The current source supports **DeepSeek Harness `>=0.4.0-rc.1 <0.5.0-0`**.
+Tool hiding and activation were tested in native and PTC modes on 0.4.0-rc.1. Test fixtures simulate a Chat-style allowlist and the registration
 of an MCP-style loader and its agent-scoped tools.
 
 Install from [npm](https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools).
 Use the profile name that matches your installation.
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.5.3
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.5.4
 ```
 
 Build and link the plugin from your local checkout:

@@ -59,50 +59,18 @@ jobs:
       - name: Verify the browser bundle
         run: pnpm run verify:client
 
-  dsh-compatibility:
-    name: DSH ${{ matrix.dsh }}
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # The frozen-lockfile jobs above already cover 0.3.0-rc.4.
-        dsh: ['0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3']
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24.x'
-          cache: pnpm
-      - name: Select the DSH test dependencies
+      - name: Install the packed plugin on DSH 0.4.0-rc.1
+        if: matrix.node == '24.x'
         env:
-          DSH_TEST_VERSION: ${{ matrix.dsh }}
+          DSH_HOME: ${{ runner.temp }}/dsh-home
+          DSH_TELEMETRY_DISABLED: '1'
         run: |
-          node --input-type=module <<'JS'
-          import { readFileSync, writeFileSync } from 'node:fs'
-          const version = process.env.DSH_TEST_VERSION
-          const manifest = JSON.parse(readFileSync('package.json', 'utf8'))
-          for (const name of Object.keys(manifest.devDependencies)) {
-            if (name.startsWith('@deepseek-ai/dsh-')) {
-              manifest.devDependencies[name] = version
-            }
-          }
-          writeFileSync('package.json', JSON.stringify(manifest, null, 2) + '\n')
-
-          // pnpm uses the first matching rule, so extend each existing exact DSH rule.
-          const workspace = readFileSync('pnpm-workspace.yaml', 'utf8')
-          writeFileSync('pnpm-workspace.yaml', workspace.replace(
-            /^(  - '@deepseek-ai\/dsh-[^@']+@[^']+)'$/gm,
-            (_, entry) => `${entry} || ${version}'`,
-          ))
-          JS
-          pnpm install --no-frozen-lockfile --ignore-scripts
-      - name: Run tests and verify the browser bundle
-        run: |
-          pnpm run typecheck
-          pnpm run typecheck:tests
-          pnpm run build
-          pnpm run test
-          pnpm run verify:client
+          set -eu
+          archive="$(npm pack --ignore-scripts --silent)"
+          runtime="$RUNNER_TEMP/dsh-runtime"
+          npm install --prefix "$runtime" --no-audit --no-fund @deepseek-ai/dsh@0.4.0-rc.1
+          bin="$runtime/node_modules/.bin/dsh"
+          test "$("$bin" --version)" = 0.4.0-rc.1
+          "$bin" plugin --profile web add "$PWD/$archive" --ignore-scripts
+          "$bin" --profile web --dump-config > "$RUNNER_TEMP/bundle.yml"
+          grep -Fq '# == @nakiripolaris/dsh-lazy-tools' "$RUNNER_TEMP/bundle.yml"
