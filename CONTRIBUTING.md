@@ -10,9 +10,9 @@ update the docs when behaviour changes.
 - pnpm 11.7.0 — the exact version is pinned by `packageManager`, so
   [Corepack](https://nodejs.org/api/corepack.html) (`corepack enable`) is the
   easiest way to get it
-- DeepSeek Harness `>=0.3.0-rc.1 <0.4.0-0` to run the plugin in a host. The DSH
+- DeepSeek Harness `>=0.4.0-rc.1 <0.5.0-0` to run the plugin in a host. The DSH
   `peerDependencies` in `package.json` use this range. The development lockfile
-  uses rc.3, and CI exercises rc.1 through rc.4.
+  pins older test fixtures. The packaged plugin is checked on 0.4.0-rc.1.
 
 ## Setup
 
@@ -37,7 +37,7 @@ testing the plugin inside a real harness.
 ## Trying a change inside DeepSeek Harness
 
 Try host integration changes on each affected DSH release. For changes that
-affect the full supported range, start with rc.1 through rc.4.
+affect the full supported range, start with 0.4.0-rc.1.
 
 Link the checkout into a DSH profile and restart the app (a profile's plugin
 list and config are read at boot):

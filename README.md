@@ -91,8 +91,7 @@ Anthropic `tool_reference` 或 OpenAI 的 deferred-tool input items）。
 
 ## 安装
 
-当前源码支持 **DeepSeek Harness `>=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-rc.1 <0.5.0-0`**。持续集成在
-0.3.0-rc.1 至 rc.4 上验证原生和 PTC 模式下的工具隐藏与激活。测试使用模拟用例覆盖
+当前源码支持 **DeepSeek Harness `>=0.4.0-rc.1 <0.5.0-0`**。已在 0.4.0-rc.1 上验证原生和 PTC 模式下的工具隐藏与激活。测试使用模拟用例覆盖
 类似 Chat 的工具白名单，以及类似 MCP 的加载器和 Agent 作用域工具注册。
 
 DSH 0.4 的时间线工具默认保持可见。显式延迟规则仍然生效，旧版的官方工具名称也继续保留。
@@ -101,7 +100,7 @@ DSH 0.4 的时间线工具默认保持可见。显式延迟规则仍然生效，
 profile 时，将命令中的 `web` 替换为对应名称。
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.5.3
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.5.4
 ```
 
 从本地仓库构建并链接安装：
