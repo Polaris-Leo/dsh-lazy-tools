@@ -124,7 +124,7 @@ Install from [npm](https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools).
 Use the profile name that matches your installation.
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.5.7
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.6.0
 ```
 
 Build and link the plugin from your local checkout:
