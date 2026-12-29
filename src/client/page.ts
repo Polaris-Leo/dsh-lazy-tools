@@ -224,6 +224,17 @@ export function LazyToolsCard(props: LazyToolsCardProps): unknown {
   })
 }
 
+// A plugin tab receives navigation props instead of a card view.
+export function ToolCatalog(props: Omit<LazyToolsCardProps, 'view'> & { openPackage?: (name: string) => void }) {
+  const state = props.useLazyTools((snapshot) => snapshot)
+  return createElement(ClassificationPanel, {
+    connection: props.connection, t: props.t, catalog: true,
+    openSettings: props.openPackage ? () => props.openPackage?.('@nakiripolaris/dsh-lazy-tools') : undefined,
+    disabled: !state.available || !state.writable || state.saving || state.dirty,
+    dirty: state.dirty, enabled: state.autoClassify.text,
+  })
+}
+
 /** Props the slot renderer supplies to {@link LazyToolsCard}. */
 export interface LazyToolsCardProps {
   connection?: StatusClient

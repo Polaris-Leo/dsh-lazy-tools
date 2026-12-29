@@ -172,10 +172,14 @@ describe.skipIf(!built)('built client bundle', () => {
     const log = runApply(face)
     expect(log.watched).toEqual(['lazy-tools'])
     expect(log.formFor).toBe('lazy-tools')
-    expect(log.slots).toEqual(['plugins.item', 'plugins.bundle.config'])
+    expect(log.slots).toEqual(['plugins.item', 'plugins.bundle.config', 'plugins.tab'])
     expect(log.dictionaries).toEqual(['settings.lazyTools'])
 
-    const [item, bundle] = log.entries
+    const [item, bundle, catalog] = log.entries
+    expect(catalog).toMatchObject({
+      slot: 'plugins.tab', id: 'lazy-tools-catalog', label: 'settings.lazyTools.toolTree', locale: 'settings.lazyTools',
+    })
+    expect(catalog?.inject?.()).toBe(item?.inject?.())
     expect(item).toMatchObject({
       slot: 'plugins.item',
       id: 'lazy-tools',
