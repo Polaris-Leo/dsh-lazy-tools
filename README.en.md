@@ -465,7 +465,7 @@ completed responses are used. Retries send only unresolved definitions and omit 
 
 ### Manage classification in plugin settings
 
-Open **Plugins → Lazy tools** and look below the automatic classification switch. No completed turn is required. Progress, the tree and task records stay in settings and add nothing to chat messages, system prompts or tool definitions.
+Open **Plugins → Tool catalog** to search and filter entries. The entry count follows the filters. Choose **Lazy tools settings** to open the package settings. The existing Lazy tools card and package settings still show the same panel and share one settings draft. The catalog adds nothing to chat messages, system prompts or tool definitions.
 
 - Expand the **tool catalog** by group and topic. Search names, descriptions or paths and filter by built-in, manual, AI or local origin. The tool count uses distinct names. Agents with different routes or load states can show separate rows for one name. Without an agent, the panel lists registered tools without creating a session. Only the DSH owner can view the panel. Actions also require writable settings.
 - **AI classification** counts eligible definitions per model across live agents. Built-in, manual and resident tools are excluded. Work waits for an available model. The latest 30 batches since startup include time, model, duration, counts and error category.

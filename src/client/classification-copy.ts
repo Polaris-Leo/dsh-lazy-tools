@@ -1,4 +1,5 @@
 export const dashboardEn = {
+  settings: 'Lazy tools settings', entries: 'Entries',
   overview: 'Tool classification', tools: 'Tools', progress: 'AI classification', toolTree: 'Tool catalog',
   batches: 'Recent batches', builtin: 'Built-in', manual: 'Manual', ai: 'AI', local: 'Local',
   resident: 'Resident', active: 'Activated', deferred: 'Deferred', registered: 'Registered',
@@ -26,6 +27,7 @@ export const dashboardEn = {
 }
 
 export const dashboardZh: typeof dashboardEn = {
+  settings: '懒加载设置', entries: '条目',
   overview: '工具分类管理', tools: '工具总数', progress: 'AI 分类进度', toolTree: '工具分类树',
   batches: '后台任务记录', builtin: '内置', manual: '手动', ai: 'AI 分类', local: '本地规则',
   resident: '常驻', active: '已激活', deferred: '延迟加载', registered: '已注册',

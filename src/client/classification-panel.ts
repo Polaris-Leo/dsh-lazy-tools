@@ -6,6 +6,8 @@ import {
 import { STATUS_CHANNEL, type Dashboard, type Operation, type StatusClient, type ToolRow } from '../status.ts'
 
 interface Props {
+  catalog?: boolean
+  openSettings?: () => void
   connection?: StatusClient
   t(key: string): string
   disabled: boolean
@@ -44,15 +46,17 @@ function SourceMenu({ source, onChange, t }: { source: string; onChange(value: s
   })
 }
 
-function ToolTree({ tools, t }: { tools: ToolRow[]; t: Translate }) {
+function ToolTree({ tools, t, expanded }: { tools: ToolRow[]; t: Translate; expanded?: boolean }) {
   const [filter, setFilter] = useState('')
   const [source, setSource] = useState('allSources')
   const needle = filter.trim().toLowerCase()
   const groups = new Map<string, Map<string, ToolRow[]>>()
+  let matches = 0
   for (const row of tools) {
     const [group, topic] = row.route.split('/')
     if (source !== 'allSources' && row.source !== source) continue
     if (needle && ![row.name, row.description, row.route, t(group)].some(value => value.toLowerCase().includes(needle))) continue
+    matches++
     const topics = groups.get(group) ?? new Map<string, ToolRow[]>()
     const entries = topics.get(topic) ?? []
     entries.push(row)
@@ -71,7 +75,7 @@ function ToolTree({ tools, t }: { tools: ToolRow[]; t: Translate }) {
       note(row.description),
       row.phase && row.phase !== 'done' && note(t(row.phase), row.phase === 'failed'))
   }
-  return h(Branch, { title: t('toolTree'), count: tools.length },
+  return h(Branch, { title: t('toolTree') + ' · ' + t('entries'), count: matches, expanded },
     h('div', { className: 'lazyTools-row lazyTools-filters' },
       h(Input, { type: 'search', icon: h(IconSearchOutlineRegular, { size: 16 }),
         className: 'lazyTools-search', placeholder: t('filter'), 'aria-label': t('filter'), value: filter,
@@ -103,7 +107,7 @@ function history({ batches }: Dashboard, t: Translate) {
         task.error && note(t(task.error), true)))))
 }
 
-export function ClassificationPanel({ t, connection, disabled, dirty, enabled }: Props) {
+export function ClassificationPanel({ t, connection, disabled, dirty, enabled, catalog, openSettings }: Props) {
   const [data, setData] = useState<Dashboard | null>(null)
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
@@ -175,7 +179,8 @@ export function ClassificationPanel({ t, connection, disabled, dirty, enabled }:
   const button = (label: string, onClick: () => void, locked = false, variant: 'ghost' | 'outline' | 'primary' = 'outline') =>
     h(Button, { variant, size: 'sm', disabled: locked || sending, onClick }, t(label))
   const refresh = button('refresh', () => { setConfirm(null); dispatch.current?.('refresh') }, disabled, 'ghost')
-  const head = h('div', { className: 'lazyTools-row' }, h('span', { className: 'lazyTools-label' }, t('overview')), refresh)
+  const head = h('div', { className: 'lazyTools-row' }, h('span', { className: 'lazyTools-label' }, t('overview')), refresh,
+    openSettings && h(Button, { size: 'sm', variant: 'outline', onClick: openSettings }, t('settings')))
   const frame = (...children: unknown[]) =>
     h('section', { className: 'lazyTools-panel', 'aria-label': t('overview') }, head, ...children)
   if (!data) return frame(note(error || !connection ? t('noData') : '…'))
@@ -209,5 +214,5 @@ export function ClassificationPanel({ t, connection, disabled, dirty, enabled }:
     }, !stale && h('div', { className: 'lazyTools-targets' },
       h(Tag, { tone: 'info' }, t('definitions') + ' · ' + (confirm.op === 'retry' ? p.failed : count)),
       ...(confirm.op === 'retry' ? data.retryModels : data.models).map(model => h('div', { key: model }, model)))),
-    h(ToolTree, { tools: data.tools, t }), history(data, t))
+    h(ToolTree, { tools: data.tools, t, expanded: catalog }), history(data, t))
 }

@@ -34,7 +34,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { dashboardEn, dashboardZh } from './classification-copy.ts'
 import type { StatusClient } from '../status.ts'
 import { LazyToolsController } from './controller.ts'
-import { LazyToolsCard } from './page.ts'
+import { LazyToolsCard, ToolCatalog } from './page.ts'
 // Ambient declarations for the browser services this page uses.
 import './contracts.ts'
 
@@ -219,7 +219,16 @@ function registerPage(ctx: Context): () => void {
       LazyToolsCard as never,
     ),
   )
+  // A catalog visit uses the same draft and permission checks as the two forms.
+  const catalog = ctx.slots.inject('plugins.tab', () =>
+    ctx.slots.register({
+      name: 'plugins.tab', id: 'lazy-tools-catalog', order: 62,
+      label: () => ctx.locale.bind(NS)('toolTree'),
+      locale: NS, inject: () => face,
+    }, ToolCatalog as never),
+  )
   return () => {
+    catalog()
     item()
     bundle()
     controller.dispose()
