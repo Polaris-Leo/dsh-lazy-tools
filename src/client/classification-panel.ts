@@ -38,7 +38,7 @@ function SourceMenu({ source, onChange, t }: { source: string; onChange(value: s
     onClose: () => setOpen(false),
     onSelect: (id: string) => { setOpen(false); onChange(id) },
     anchor: h(Button, {
-      className: 'lazyTools-source', variant: 'ghost', size: 'md', 'aria-haspopup': 'menu', 'aria-expanded': open,
+      className: 'lazyTools-source', variant: 'outline', size: 'md', 'aria-haspopup': 'menu', 'aria-expanded': open,
       onClick: () => setOpen(!open),
     }, t(source), h(IconChevronDownOutlineRegular, { size: 14 })),
   })
