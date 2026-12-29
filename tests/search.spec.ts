@@ -39,3 +39,13 @@ describe('discovery ranking', () => {
     ], 5)).toEqual(['files_search', 'documents'])
   })
 })
+
+it('keeps phrase hints, exact names and tied hints without reading English routes', () => {
+  const schemas = [
+    { name: 'first', description: '搜索文件', summary: '搜索文件', get route(): string { throw Error('unneeded route') } },
+    { name: 'second', description: '搜索文件' },
+  ]
+  expect(searchSchemas('搜索文件', schemas, 2, true)).toEqual(['first', 'second'])
+  expect(searchSchemas('搜索文件', [schemas[1], { name: 'third', description: '搜索文件' }], 2, true)).toEqual([])
+  expect(searchSchemas('搜索文件', [...schemas, { name: '搜索文件', description: '' }], 1)).toEqual(['搜索文件'])
+})

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.5.5] - 2026-12-29
+
+### Changed
+
+- Skip English token sets for phrase-only searches and skip Chinese title matching when no phrase is present. Preserve exact matches, mixed-language ranking and tie handling.
+- Minify the settings client bundle without changing deferred loading or tool activation.
+
 ## [0.5.2] - 2026-12-21
 
 ### Fixed

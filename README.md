@@ -100,7 +100,7 @@ DSH 0.4 的时间线工具默认保持可见。显式延迟规则仍然生效，
 profile 时，将命令中的 `web` 替换为对应名称。
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.5.4
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.5.5
 ```
 
 从本地仓库构建并链接安装：

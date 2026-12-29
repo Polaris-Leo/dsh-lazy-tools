@@ -53,6 +53,7 @@ export default defineConfig([
     outDir: 'lib',
     format: ['cjs'],
     platform: 'browser',
+    minify: true,
     target: 'es2022',
     dts: false,
     clean: false,
