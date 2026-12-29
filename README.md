@@ -70,6 +70,8 @@
 OpenAI、Anthropic、Gemini……），不依赖提供商原生的延迟工具协议（如
 Anthropic `tool_reference` 或 OpenAI 的 deferred-tool input items）。
 
+受限代理中的两个发现入口遵守该代理的工具限制。若不能搜索，获准的工具在第一步即可直接调用。Mnemon 启动空闲复查前会检查父会话，因此默认和项目自动调优的 `Defer(*)` 保留已获准的 `mnemon_runtime_memory`、`mnemon_document_search`、`mnemon_document_create` 和用于权限检查的 `mnemon_subagent_result`。针对具体工具或 `mnemon_*` 的延迟规则仍生效，可能使空闲复查不可用。
+
 ## 特性
 
 - 🔍 **按需发现** — `tool_search({ list: true })` 分页列出当前 agent 可用的工具，
@@ -100,7 +102,7 @@ DSH 0.4 的时间线工具默认保持可见。显式延迟规则仍然生效，
 profile 时，将命令中的 `web` 替换为对应名称。
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.5.5
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.5.6
 ```
 
 从本地仓库构建并链接安装：

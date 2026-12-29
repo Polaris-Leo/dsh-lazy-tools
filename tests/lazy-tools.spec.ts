@@ -1161,3 +1161,37 @@ describe('DSH conditional tool visibility', () => {
     }
   })
 })
+
+describe('agent discovery restrictions', () => {
+  it('exposes only the delegated Mnemon tools on the first step and restores discovery after release', async () => {
+    const { ctx } = await harness({ defer: ['Defer(*)'] })
+    const allow = ['mnemon_memory_bodies', 'mnemon_memory_body_create', 'mnemon_remember', 'mnemon_subagent_result']
+    for (const name of [...allow, 'mnemon_forget']) ctx.tools.register(fixture(name, name))
+    const parent = await createAgent(ctx, 'parent')
+    const agent = await createAgent(ctx, 'worker')
+    const release = agent.ctx.tools.restrict({ allow })
+    const step = ToolStep.capture(ctx.tools, agent)
+    const assembly = await ctx.systemPrompt.assemble({ scope: agent, toolStep: step })
+    expect(assembly.tools.map(tool => tool.name).sort()).toEqual([...allow].sort())
+    expect(assembly.contexts.find(item => item.name === 'lazy-tools:catalog')?.text ?? '').toBe('')
+    for (const name of allow) expect((await execute(ctx, agent, name, {})).isError).toBe(false)
+    for (const name of [TOOL_SEARCH_NAME, DEFER_EXECUTE_TOOL_NAME, 'mnemon_forget']) {
+      expect(ctx.tools.get(name, agent)).toBeUndefined()
+    }
+    expect(await offered(ctx, parent)).toContain(TOOL_SEARCH_NAME)
+    expect(await offered(ctx, parent)).not.toContain('mnemon_remember')
+    release()
+    expect(await offered(ctx, agent)).toContain(TOOL_SEARCH_NAME)
+    expect(await offered(ctx, agent)).not.toContain('mnemon_remember')
+  })
+
+  it('honors a discovery deny without dropping unrelated restrictions or scoped tools', async () => {
+    const { ctx } = await harness({ defer: ['Defer(*)'] })
+    ctx.tools.register(fixture('allowed', 'allowed'))
+    ctx.tools.register(fixture('blocked', 'blocked'))
+    const agent = await createAgent(ctx, 'partial')
+    agent.ctx.tools.register(fixture('local', 'local'))
+    agent.ctx.tools.restrict({ deny: ['blocked', TOOL_SEARCH_NAME] })
+    expect(await offered(ctx, agent)).toEqual([DEFER_EXECUTE_TOOL_NAME, 'allowed', 'local'].sort())
+  })
+})

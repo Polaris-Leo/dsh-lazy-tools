@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.5.6] - 2026-12-29
+
+### Fixed
+
+- Respect scoped tool restrictions in native and PTC discovery. Preserve Mnemon idle review prerequisites under blanket deferral, including tuned projects.
+
 ## [0.5.5] - 2026-12-29
 
 ### Changed

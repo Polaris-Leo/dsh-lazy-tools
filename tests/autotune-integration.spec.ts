@@ -351,3 +351,22 @@ describe('global and per-project layering', () => {
   })
 })
 
+
+it('keeps Mnemon idle review reachable before a tuned parent has searched for tools', async () => {
+  const { ctx } = await harness(h => writeProjectOverride(CWD, {
+    defer: ['Defer(*)'], noDefer: ['read'], tunedAt: Date.now(),
+  }, h))
+  const review = ['mnemon_runtime_memory', 'mnemon_document_create', 'mnemon_document_search']
+  for (const name of [...review, 'mnemon_forget', 'mnemon_subagent_result']) {
+    ctx.tools.register(defineContentToolFixture({
+      name, description: name, parameters: {},
+      async execute() { return [{ type: 'text', text: 'ok' }] },
+    }))
+  }
+  const agent = await startSession(ctx, 'review-parent', CWD)
+  for (const name of review) expect(ctx.tools.get(name, agent)).toBeDefined()
+  expect(ctx.tools.get('mnemon_forget', agent)).toBeUndefined()
+  expect(ctx.tools.get('mnemon_subagent_result', agent)).toBeDefined()
+  agent.ctx.tools.restrict({ deny: ['mnemon_document_create'] })
+  expect(ctx.tools.get('mnemon_document_create', agent)).toBeUndefined()
+})
