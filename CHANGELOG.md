@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## [0.5.7] - 2026-12-29
+
+### Changed
+
+- Use the DSH settings card surface and hairline separators in both themes.
+- Use the host outline button for the source menu and keep it aligned with the search field. Tool discovery and activation are unchanged.
+
 ## [0.5.6] - 2026-12-29
 
 ### Fixed
@@ -314,6 +321,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `defer_execute_tool`, the `tools/pre-execute` guard, and the
   `Defer(...)` / `NoDefer(...)` / `deferToolLoading` configuration surface.
 
+[0.5.7]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.5.7
 [0.5.2]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.5.2
 [0.5.1]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.5.1
 [0.5.0]: https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools/v/0.5.0
