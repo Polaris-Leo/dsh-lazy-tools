@@ -132,6 +132,14 @@ export interface ResolvedDeferConfig {
   readonly noDeferNames: ReadonlySet<string>
 }
 
+// Both native and PTC admission probe the result handler on the parent.
+const IDLE_REVIEW_TOOLS = new Set([
+  'mnemon_runtime_memory',
+  'mnemon_document_search',
+  'mnemon_document_create',
+  'mnemon_subagent_result',
+])
+
 /**
  * Resolve plugin config into deferred/active name sets against the currently
  * registered global tool names.
@@ -157,10 +165,15 @@ export function resolveDeferConfig(
     }
   }
 
+  // Mnemon checks the parent registry before scheduling idle review. No model
+  // step can activate these tools at that point. Exempt only the catch-all
+  // rule (including auto-tune), leaving targeted defer rules in force.
+  const mnemon = allToolNames.includes('mnemon_subagent_result')
   const deferNames = new Set<string>()
   for (const name of allToolNames) {
     if (noDeferNames.has(name) || isGuardTool(name)) continue
     for (const matcher of deferMatchers) {
+      if (mnemon && matcher.pattern === '*' && IDLE_REVIEW_TOOLS.has(name)) continue
       if (matcher.action === 'defer' && compilePattern(matcher.pattern)(name)) {
         deferNames.add(name)
         break

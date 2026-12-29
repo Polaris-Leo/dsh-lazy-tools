@@ -279,3 +279,15 @@ describe('PTC mode integration in LazyTools', () => {
     expect(blocked.error.message).toContain('late_fetch')
   })
 })
+
+it('keeps restricted worker bindings callable in PTC without discovery', async () => {
+  const { ctx, runtime } = await harness({ defer: ['Defer(*)'] })
+  ctx.tools.register(fixture('mnemon_remember', 'remember'))
+  ctx.tools.register(fixture('mnemon_forget', 'forget'))
+  const agent = await createAgent(ctx, 'restricted-ptc')
+  agent.ctx.tools.restrict({ allow: ['mnemon_remember'] })
+  const sdk = (await assemble(ctx, agent)).sections.find(s => s.name === 'tools:sdk')?.text
+  expect(sdk).toContain('mnemon_remember')
+  for (const name of [TOOL_SEARCH_NAME, DEFER_EXECUTE_TOOL_NAME, 'mnemon_forget']) expect(sdk).not.toContain(name)
+  expect((await runBinding(ctx, runtime, agent, 'mnemon_remember', { input: 'sample' })).isError).toBe(false)
+})

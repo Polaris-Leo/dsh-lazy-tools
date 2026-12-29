@@ -84,6 +84,8 @@ and any provider** (DeepSeek, OpenAI, Anthropic, Gemini, …) and does not depen
 on provider-native deferred-tool protocols such as Anthropic `tool_reference`
 or OpenAI's deferred-tool input items.
 
+Both discovery tools respect agent restrictions. Workers without search can call allowed tools on the first step. Mnemon checks the parent before scheduling idle review, so blanket deferral (`Defer(*)`, including auto-tuning) keeps permitted `mnemon_runtime_memory`, `mnemon_document_search`, `mnemon_document_create` and the `mnemon_subagent_result` admission check available. Targeted deferrals such as `mnemon_*` still apply and may prevent idle review.
+
 ## Features
 
 - 🔍 **On-demand discovery** — `tool_search({ list: true })` browses the current
@@ -122,7 +124,7 @@ Install from [npm](https://www.npmjs.com/package/@nakiripolaris/dsh-lazy-tools).
 Use the profile name that matches your installation.
 
 ```bash
-dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.5.5
+dsh plugin --profile web add @nakiripolaris/dsh-lazy-tools@0.5.6
 ```
 
 Build and link the plugin from your local checkout:

@@ -70,7 +70,7 @@ import { assignedRoutes, brief, catalogText, localRoute, validRoute, type ToolRo
 import { ClassificationAgent } from './classifier.ts'
 import { STATUS_CHANNEL, ownerOnly, statusHandler, type Batch, type Dashboard, type StatusHost, type ToolRow } from './status.ts'
 import { buildTools, type LoadStatus, type ToolsAccess } from './tools.ts'
-import { beforeToolCapture, installMask, readCatalog, type DeferMask } from './dsh-registry.ts'
+import { beforeToolCapture, installDiscovery, installMask, readCatalog, type DeferMask } from './dsh-registry.ts'
 import { autoTune, describeOutcome, resolveAutoTuneOptions } from './autotune.ts'
 import { applyProjectOverride, readProjectOverride, readStoreSync } from './project-config.ts'
 import { DEFAULT_MIN_SAMPLES, DEFAULT_TOP_N, DEFAULT_WINDOW_DAYS } from './history.ts'
@@ -542,8 +542,7 @@ export function apply(ctx: Context, config: LiveConfig): void {
     try {
       const access = buildAccess(state)
       const tools = buildTools(access)
-      state.removeSurface.push(agent.ctx.tools.register(tools.toolSearch))
-      state.removeSurface.push(agent.ctx.tools.register(tools.deferExecuteTool))
+      state.removeSurface.push(installDiscovery(agent, [tools.toolSearch, tools.deferExecuteTool]))
       state.removeSurface.push(agent.ctx.on('session/event', (session, event) => {
         if (session !== agent.session) return
         if (event.type === 'turn/start') {

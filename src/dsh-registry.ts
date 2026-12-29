@@ -4,6 +4,7 @@ import { RUN_CODE_NAME, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 
 interface ScopeLayer {
+  admits(name: string): boolean
   candidates(scope: Agent): ReadonlyMap<string, unknown>
   restrictions: { append(filter: { readonly deny?: ReadonlySet<string> }): () => void }
 }
@@ -18,6 +19,26 @@ function internals(tools: Context['tools']) {
       effect(ctx: Context, apply: (layer: ScopeLayer) => () => void, options: { label: string }): () => void
     }
   }
+}
+
+/**
+ * DSH filters inherited registrations, but not a scope's own tools. Apply the
+ * same filter to our local discovery entries. Without this, a worker restricted
+ * to a few tools sees discovery instead, and its execution guard rejects it.
+ * Keep the unscoped inventory complete for DSH's registration checks.
+ */
+export function installDiscovery(agent: Agent, entries: readonly ToolDefinition[]): () => void {
+  const tools = agent.ctx.tools
+  const { layers } = internals(tools)
+  const admitted = (name: string) => layers.peek(agent)?.admits(name) ?? true
+  return tools.include({
+    get(name, scope) {
+      return entries.find(entry => entry.name === name && (scope === undefined || admitted(name)))
+    },
+    getAll(scope) {
+      return scope === undefined ? entries : entries.filter(entry => admitted(entry.name))
+    },
+  })
 }
 
 export interface DeferMask {

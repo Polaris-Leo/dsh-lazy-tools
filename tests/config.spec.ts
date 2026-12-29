@@ -249,3 +249,13 @@ describe('applyDefaultPreset', () => {
     expect(patterns.noDefer).toEqual(['bash'])
   })
 })
+
+it('only exempts idle review dependencies from blanket deferral when Mnemon is present', () => {
+  const runtime = 'mnemon_runtime_memory'
+  const result = 'mnemon_subagent_result'
+  const all = [runtime, result, 'mnemon_forget']
+  const blanket = { defer: ['Defer(*)'] }
+  expect(resolveDeferConfig([runtime], blanket).deferNames.has(runtime)).toBe(true)
+  expect(resolveDeferConfig(all, blanket).deferNames).toEqual(new Set(['mnemon_forget']))
+  expect(resolveDeferConfig(all, { defer: ['*', 'mnemon_*'] }).deferNames).toEqual(new Set(all))
+})
