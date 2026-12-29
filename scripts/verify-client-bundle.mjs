@@ -106,6 +106,8 @@ check('only shared rules set filter height and radius',
   sizes.length === expected.size && new Set(sizes.map(size => size.name)).size === expected.size &&
   sizes.every(({ selectors, name, value }) => expected.get(name) === value &&
     selectors.includes('.lazyTools-filters .lazyTools-search') && selectors.includes('.lazyTools-filters .lazyTools-source')))
+check('host primitives own filter colors and borders',
+  controlRules.every(([, , body]) => !/(?:^|;)\s*(?:background(?:-color)?|color|border(?:-color)?|box-shadow)\s*:/i.test(body)))
 check('settings use host theme colors', !/#[0-9a-f]{3,8}\b|color-mix\(/i.test(css))
 // The bundler can rename React.createElement. Inspect the tag argument
 // independently of the function name, including aliases such as h('button').
