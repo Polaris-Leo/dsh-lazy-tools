@@ -19,6 +19,7 @@ import { defineConfig } from 'vitest/config'
  * under test without installing the browser stack.
  */
 export default defineConfig({
+  envDir: false,
   resolve: {
     alias: {
       '@deepseek-ai/dsh-client-ui-primitives': fileURLToPath(
@@ -28,6 +29,7 @@ export default defineConfig({
     },
   },
   test: {
+    pool: 'forks',
     include: ['tests/**/*.spec.ts'],
     setupFiles: ['./tests/setup.ts'],
   },

@@ -1,24 +1,31 @@
-/**
- * Suite-wide guard: never let a test touch the developer's real harness home.
- *
- * The plugin resolves its state and session directories through `$DSH_HOME`,
- * falling back to `~/.dsh`. A test that forgets to inject an explicit `home`
- * would therefore read and write the real `~/.dsh`, which is exactly how a
- * stray `/Users/dev/proj` entry once appeared in a live project store.
- *
- * Pinning `$DSH_HOME` to a throwaway directory turns any such omission into a
- * harmless write under the OS temp directory. Tests that assert on a specific
- * store still pass their own home explicitly and are unaffected.
- */
-import { mkdtempSync, rmSync } from 'node:fs'
+// Runs before importing plugin code, even for a single spec. Each fork owns its cwd.
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll } from 'vitest'
 
-// Resolve before reassigning, so cleanup removes the directory we created.
-const sandboxHome = mkdtempSync(join(tmpdir(), 'lazy-tools-dsh-home-'))
-process.env['DSH_HOME'] = sandboxHome
-
+const original = process.cwd()
+for (const key of Object.keys(process.env)) {
+  if (!/^(PATH|SystemRoot|ComSpec|PATHEXT|LANG|LC_ALL|TZ|NODE_ENV|VITEST(?:_.*)?)$/i.test(key)) {
+    delete process.env[key]
+  }
+}
+const root = mkdtempSync(join(realpathSync(tmpdir()), 'lazy-tools-test-'))
 afterAll(() => {
-  rmSync(sandboxHome, { recursive: true, force: true })
+  process.chdir(original)
+  rmSync(root, { recursive: true, force: true, maxRetries: 3 })
 })
+function directory(name: string) {
+  const dir = join(root, name)
+  mkdirSync(dir, { mode: 0o700 })
+  if (realpathSync(dir) !== dir) throw Error('Unexpected test directory')
+  return dir
+}
+const home = directory('user')
+const tmp = directory('tmp')
+Object.assign(process.env, {
+  HOME: home, USERPROFILE: home, TMPDIR: tmp, TEMP: tmp, TMP: tmp,
+  APPDATA: directory('roaming'), LOCALAPPDATA: directory('local'),
+  DSH_HOME: directory('dsh'), DSH_TELEMETRY_DISABLED: '1',
+})
+process.chdir(directory('project'))
